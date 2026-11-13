@@ -223,7 +223,7 @@ __marimo__/
 
 # Sauvegarde de la partie (positions des tokens, brouillard, notes du MJ)
 data/
-maps/
+
 # Cartes, portraits, images à montrer et fiches PDF : ce sont tes fichiers, elles restent sur ton PC
 maps/*
 !maps/.gitkeep
