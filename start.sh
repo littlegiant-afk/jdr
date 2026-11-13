@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Lance le serveur. Au premier lancement, crée l'environnement Python et installe les dépendances.
+set -e
+cd "$(dirname "$0")"
+
+if [ ! -x .venv/bin/python ]; then
+  echo "Première installation..."
+  python3 -m venv .venv
+  .venv/bin/pip install -q -r requirements.txt
+fi
+
+exec .venv/bin/python server.py "$@"

@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Écran joueurs</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    body { overflow: hidden; }
+    #viewport { position: fixed; inset: 0; }
+
+    #qr {
+      position: fixed;
+      right: 16px;
+      top: 16px;
+      z-index: 10;
+      background: #fff;
+      color: #111;
+      border-radius: 12px;
+      padding: 10px 10px 6px;
+      text-align: center;
+      box-shadow: 0 4px 20px #000a;
+      font-size: 13px;
+    }
+    #qr img { display: block; width: 170px; height: 170px; }
+    #qr b { font-size: 12px; }
+    #fullscreen { position: fixed; bottom: 12px; right: 12px; z-index: 11; opacity: 0; transition: opacity .2s; }
+
+    /* Chronomètre, en haut à gauche */
+    #timer {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      z-index: 12;
+      display: flex;
+      align-items: center;
+      gap: .35em;
+      background: #15161ae6;
+      border: 2px solid #ece6d633;
+      border-radius: 14px;
+      padding: .15em .55em;
+      font-size: clamp(26px, 3vw, 46px);
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      box-shadow: 0 4px 16px #0008;
+    }
+    #timer .icon { font-size: .6em; opacity: .7; }
+    #timer.paused { opacity: .65; }
+    #timer.urgent { color: #ff5a4e; border-color: #ff5a4e; animation: urgent 1s ease-in-out infinite; }
+    #timer.ended { color: #ff5a4e; border-color: #ff5a4e88; }
+    @keyframes urgent { 50% { transform: scale(1.08); box-shadow: 0 0 24px #ff5a4e88; } }
+    #time-up { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; background: #000c; pointer-events: none; animation: time-up 4s ease-in-out both; }
+    #time-up h1 { margin: 0; font-size: clamp(48px, 9vw, 150px); font-weight: 800; color: #ff5a4e; text-shadow: 0 0 .4em #ff000066; animation: outcome-in .5s both, outcome-shake .6s .5s; }
+    @keyframes time-up { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+    body:hover #fullscreen { opacity: .8; }
+
+    /* Bandeau du groupe : un médaillon par perso présent sur la carte */
+    #party {
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      z-index: 10;
+      display: flex;
+      justify-content: center;
+      gap: 14px;
+      padding: 30px 16px 14px;
+      background: linear-gradient(#0000, #000c 45%);
+      pointer-events: none;
+    }
+    .member {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 0 1 280px;
+      background: #15161ae6;
+      border: 2px solid var(--c);
+      border-radius: 999px;
+      padding: 5px 16px 5px 5px;
+      box-shadow: 0 4px 16px #0008;
+    }
+    .member .face { width: 56px; height: 56px; border-radius: 50%; flex: none; background: #5a4a6e center / cover; border: 2px solid var(--c); display: grid; place-items: center; font-weight: 700; font-size: 22px; }
+    .member .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+    .member .head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .member b { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    .member .posture { flex: none; font-size: 11px; font-weight: 700; padding: 1px 7px 1px 5px; border-radius: 99px; color: #fff; white-space: nowrap; }
+    .member .bar { position: relative; height: 15px; border-radius: 99px; background: #000; overflow: hidden; }
+    .member .bar i { position: absolute; inset: 0 auto 0 0; background: var(--hp); transition: width .4s; }
+    .member .bar.psy i { background: var(--psy); }
+    .member .bar span { position: relative; display: block; text-align: center; font-size: 11px; line-height: 15px; font-weight: 700; text-shadow: 0 1px 2px #000; }
+    .member.down { opacity: .55; filter: grayscale(.8); }
+
+    /* Image montrée par le MJ, par-dessus la carte */
+    #show {
+      position: fixed;
+      inset: 0;
+      margin: 0;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      padding: 4vh 4vw;
+      background: #000d;
+      backdrop-filter: blur(6px);
+      animation: fade-in .5s both;
+    }
+    #show img { max-width: 100%; min-height: 0; flex: 1 1 auto; object-fit: contain; border-radius: 10px; box-shadow: 0 10px 50px #000; }
+    #show img.portrait { flex: 0 1 auto; max-height: 70vh; aspect-ratio: 1; object-fit: cover; border-radius: 50%; border: 6px solid #ece6d6; }
+    #show figcaption { font-size: clamp(22px, 3.2vw, 46px); font-weight: 700; letter-spacing: .02em; text-shadow: 0 2px 10px #000; }
+
+    /* Carton de titre au changement de carte, et rideau */
+    #title-card, #curtain {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: grid;
+      place-items: center;
+      background: #050507;
+      text-align: center;
+      padding: 2em;
+    }
+    #title-card { pointer-events: none; animation: title-card 3.6s ease-in-out both; }
+    #title-card h1, #curtain h1 { margin: 0; font-size: clamp(32px, 5vw, 76px); font-weight: 600; letter-spacing: .04em; color: #ece6d6; }
+    #title-card h1 { animation: title-text 3.6s ease-in-out both; }
+    #title-card h1::after, #curtain h1::after { content: ''; display: block; width: 40%; height: 2px; margin: .35em auto 0; background: var(--accent); }
+    #curtain { z-index: 40; animation: fade-in .6s both; }
+    #curtain p { color: var(--muted); margin: .8em 0 0; font-size: 18px; }
+    /* Jets en attente, en haut de l'écran */
+    #roll-pending { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
+    #roll-pending div { background: #15161ae6; border: 2px solid var(--c); border-radius: 999px; padding: 6px 18px; font-size: 18px; box-shadow: 0 4px 16px #0008; white-space: nowrap; }
+    #roll-pending b { color: var(--c); }
+
+    /* Jet de dés : les dés roulent en plein écran, puis le résultat */
+    #roll {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1.5vh;
+      padding: 3vh 4vw 6vh;
+      background: radial-gradient(ellipse at center, #0b0b10d9, #000f 75%);
+      animation: fade-in .3s both;
+    }
+    #roll.leaving { animation: fade-out .5s both; }
+    #roll header { text-align: center; font-size: clamp(26px, 3.4vw, 54px); font-weight: 700; }
+    #roll header b { color: var(--c); }
+    #roll header span { display: block; font-size: .62em; font-weight: 500; color: #d9d2c0; margin-top: .2em; }
+    #roll .dice { width: min(80vw, 980px); height: 30vh; }
+    #roll .result { text-align: center; min-height: 22vh; visibility: hidden; }
+    #roll .result.show { visibility: visible; }
+    #roll .value { font-size: clamp(64px, 10vw, 160px); font-weight: 800; line-height: 1; }
+    #roll .value small { font-size: .38em; color: #a8a294; font-weight: 600; }
+    #roll .outcome { font-size: clamp(38px, 6vw, 100px); margin-top: .1em; }
+    #roll .result.show .value { animation: outcome-in .45s both; }
+    #roll .result.show .outcome { animation: outcome-in .5s .25s both; }
+    #roll .posture-line { font-size: clamp(18px, 2vw, 30px); color: #d9d2c0; margin-top: .4em; }
+    #roll .result.show .posture-line { animation: fade-in .5s .6s both; }
+    #roll.crit-fail .result.show { animation: outcome-shake .6s .5s; }
+    @keyframes fade-out { to { opacity: 0; } }
+    @keyframes fade-in { from { opacity: 0; } }
+    @keyframes title-card { 0%, 55% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes title-text { 0% { opacity: 0; transform: translateY(12px); } 20%, 70% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+  </style>
+</head>
+<body>
+  <main id="viewport" class="viewport">
+    <div id="waiting" class="message">En attente de la carte du MJ...</div>
+  </main>
+
+  <div id="party" hidden></div>
+
+  <div id="qr" hidden>
+    <img src="/qr.svg" alt="QR code pour rejoindre">
+    Scanne pour jouer<br><b id="url"></b>
+  </div>
+
+  <div id="timer" hidden><span class="icon">⏱</span><span class="time"></span></div>
+  <div id="time-up" hidden><h1>Temps écoulé !</h1></div>
+  <div id="roll-pending" hidden></div>
+  <section id="roll" hidden>
+    <header><b></b><span></span></header>
+    <div class="dice"></div>
+    <div class="result"><div class="value"></div><div class="outcome"></div><div class="posture-line"></div></div>
+  </section>
+
+  <figure id="show" hidden><img alt=""><figcaption></figcaption></figure>
+  <div id="title-card" hidden><h1></h1></div>
+  <div id="curtain" hidden><div><h1></h1><p>La partie reprend dans un instant...</p></div></div>
+
+  <button id="fullscreen" title="Plein écran (ou F11)">Plein écran</button>
+  <div id="offline" class="offline" hidden>Connexion perdue, reconnexion...</div>
+
+  <script type="module" src="/static/table.js"></script>
+</body>
+</html>

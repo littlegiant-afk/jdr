@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Écran MJ</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    body { display: grid; grid-template-columns: 320px 1fr; overflow: hidden; }
+
+    /* Panneau de gauche : deux onglets, Jouer et Préparer */
+    #panel { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-right: 1px solid var(--line); }
+    #panel header { padding: 12px 14px 0; border-bottom: 1px solid var(--line); flex: none; }
+    #panel h1 { font-size: 18px; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .game { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .game button { font-size: 13px; padding: .3em .7em; flex: none; }
+    .tabs { display: flex; gap: 4px; }
+    .tabs button { flex: 1; border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; color: var(--muted); font-weight: 600; padding: .5em; }
+    .tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+    .tab { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 24px; }
+
+    .share { display: flex; gap: 10px; align-items: center; }
+    .share img { width: 84px; height: 84px; border-radius: 6px; background: #fff; flex: none; }
+    .share code { display: block; font-size: 12px; color: var(--accent); overflow-wrap: anywhere; margin-bottom: 4px; }
+    .share a { color: var(--select); font-size: 13px; }
+
+    details, section.block { border-bottom: 1px solid var(--line); }
+    summary, .block > h2 { padding: 10px 14px; font-weight: 600; cursor: pointer; user-select: none; font-size: 15px; margin: 0; }
+    .block > h2 { cursor: default; }
+    details > .body, .block > .body { padding: 0 14px 14px; display: flex; flex-direction: column; gap: 8px; }
+    details.add { border: 1px dashed var(--line); border-radius: 8px; }
+    details.add summary { padding: 6px 10px; font-weight: 500; color: var(--muted); font-size: 14px; }
+    details.add[open] summary { color: var(--text); }
+    details.add > form { padding: 0 10px 10px; display: flex; flex-direction: column; gap: 6px; }
+    .hint { color: var(--muted); font-size: 12.5px; margin: 0; }
+    .hint code { color: var(--text); }
+    label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+    .row { display: flex; gap: 6px; align-items: center; }
+    .row > * { flex: 1; }
+    .field { display: grid; grid-template-columns: 96px 1fr 64px; gap: 8px; align-items: center; font-size: 13.5px; }
+    .field.two { grid-template-columns: 96px 1fr; }
+    .field input[type=range] { min-width: 0; width: 100%; }
+    .sub { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; margin: 4px 0 -2px; }
+
+    .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+    .list li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--panel-2); cursor: pointer; }
+    .list li.current { outline: 2px solid var(--select); }
+    .list li .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .list li .name small { display: block; color: var(--muted); font-size: 11.5px; }
+    .list li button { padding: .2em .55em; font-size: 13px; }
+    .list li button.on { background: var(--accent); border-color: var(--accent); color: #1a1407; }
+    .list li.sub { background: none; cursor: default; padding: 6px 2px 0; display: block; }
+    .badge { font-size: 11px; background: var(--accent); color: #1a1407; border-radius: 999px; padding: 1px 7px; font-weight: 600; white-space: nowrap; }
+    .thumb { width: 32px; height: 32px; border-radius: 50%; background: #5a4a6e center / cover; flex: none; display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+
+    .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+    .seg button { border: 0; border-radius: 0; background: var(--bg); color: var(--muted); }
+    .seg button.on { background: #4fc3f733; color: var(--select); font-weight: 600; }
+    .seg button.on[data-mode=hide] { background: #e2574c33; color: var(--danger); }
+    .seg button.on[data-kind] { background: #ff9d3c33; color: #ff9d3c; }
+    .seg.four { grid-template-columns: repeat(4, 1fr); }
+    .seg.four button { padding-inline: .2em; }
+
+    #inspector .posture-seg button { flex-direction: column; gap: 1px; font-size: 12.5px; line-height: 1.2; padding: .4em .1em; }
+    #inspector .posture-effect { font-size: 12px; }
+    .roll-form { display: flex; flex-direction: column; gap: 8px; margin: 0; }
+    .roll-row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+    .roll-row .pct { display: flex; align-items: center; gap: 6px; font-size: 14px; white-space: nowrap; }
+    .roll-row .pct input { width: 62px; text-align: center; font-size: 16px; font-weight: 700; }
+    .roll-who-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--muted); }
+    .roll-who-head button { font-size: 12px; padding: .2em .6em; }
+    .roll-who { display: flex; flex-wrap: wrap; gap: 6px; }
+    .roll-who .mods { font-size: 11px; font-weight: 700; }
+    .roll-who .mods .adv { color: #6fdc8c; }
+    .roll-who .mods .dis { color: #ff7a6b; }
+    .die-seg { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+    .die-seg button { padding: .35em 0; font-size: 12.5px; font-weight: 600; }
+    .die-seg button.on { background: var(--accent); border-color: var(--accent); color: #1a1407; }
+    #inspector .mod-checks { display: flex; flex-direction: column; gap: 4px; }
+    .roll-who button { display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px; border-radius: 999px; font-size: 13.5px; }
+    .roll-who button .thumb { width: 26px; height: 26px; }
+    .roll-who button.on { border-color: var(--c); background: color-mix(in srgb, var(--c) 25%, transparent); color: var(--text); font-weight: 600; }
+    .roll-log li { cursor: default; flex-wrap: wrap; row-gap: 2px; }
+    .roll-log .value { font-weight: 800; font-size: 17px; min-width: 2.2em; text-align: right; }
+    .roll-log .value small { font-weight: 500; color: var(--muted); font-size: 12px; }
+    .roll-log .outcome { font-size: 12.5px; width: 100%; padding-left: 2px; }
+    .roll-log li.secret { border: 1px dashed var(--line); }
+    .block > h2 small.muted { font-weight: 400; font-size: 12px; color: var(--muted); margin-left: 6px; }
+    #timer-setup, #timer-live { display: flex; flex-direction: column; gap: 8px; }
+    .timer-duration { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+    .timer-duration input { width: 64px; text-align: center; font-size: 16px; font-weight: 700; }
+    .timer-face { display: flex; align-items: baseline; justify-content: center; gap: 10px; padding: 4px 0; }
+    #timer-face { font-size: 40px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
+    #timer-face.urgent, #timer-face.ended { color: var(--danger); }
+    #timer-face.paused { opacity: .6; }
+    #timer-kind { color: var(--muted); font-size: 12.5px; }
+    .timer-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
+    .timer-buttons button { padding-inline: .3em; }
+    #banner .chip.timer { background: #ffffff1a; font-variant-numeric: tabular-nums; }
+    .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+    .gallery button { aspect-ratio: 4 / 3; padding: 0; background: #000 center / cover; border: 2px solid var(--line); position: relative; overflow: hidden; }
+    .gallery button span { position: absolute; left: 0; right: 0; bottom: 0; font-size: 11px; background: #000b; padding: 1px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .gallery button:hover { border-color: var(--accent); }
+    .gallery button.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+
+    .toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .toggles button { padding-inline: .4em; line-height: 1.25; }
+    #freeze-toggle.on { background: var(--accent); border-color: var(--accent); color: #1a1407; font-weight: 600; }
+    #curtain-toggle.on { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
+    .on-tv { display: flex; align-items: center; gap: 8px; font-size: 13.5px; background: #e0b44c22; border: 1px solid #e0b44c66; border-radius: 8px; padding: 4px 4px 4px 10px; }
+    .on-tv span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    main { position: relative; overflow: hidden; }
+    #viewport { position: absolute; inset: 0; }
+    #viewport.tool-active { cursor: crosshair; }
+    #viewport.pinging { cursor: cell; }
+
+    /* Bandeau en haut de la carte : carte affichée, ce que voient les joueurs */
+    #banner {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: #000c;
+      backdrop-filter: blur(4px);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 5px 6px 5px 6px;
+      white-space: nowrap;
+      max-width: calc(100% - 140px);
+    }
+    #banner select { width: auto; max-width: 230px; border-radius: 999px; padding: .3em .6em; }
+    #banner .live { color: #7ddc8a; }
+    #banner .chip { font-size: 12.5px; border-radius: 999px; padding: 2px 4px 2px 10px; display: flex; align-items: center; gap: 6px; }
+    #banner .chip.curtain { background: #e2574c33; color: #ff8a80; }
+    #banner .chip.show { background: #e0b44c33; color: var(--accent); }
+    #banner .chip.frozen { background: #e0b44c33; color: var(--accent); }
+    #banner .chip button { padding: 0 .5em; font-size: 12px; border-radius: 999px; }
+
+    /* Barre d'outils, collée à gauche de la carte, et options de l'outil choisi */
+    #toolbar {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      z-index: 11;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      background: #000c;
+      backdrop-filter: blur(4px);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 5px;
+    }
+    #toolbar button { width: 42px; height: 42px; padding: 0; font-size: 19px; display: grid; place-items: center; position: relative; background: transparent; border-color: transparent; }
+    #toolbar button:hover { background: var(--panel-2); }
+    #toolbar button.active { background: var(--select); color: #06202c; }
+    #toolbar button kbd { position: absolute; right: 2px; bottom: 0; font: 600 9.5px system-ui, sans-serif; opacity: .6; }
+    #toolbar hr { border: 0; border-top: 1px solid var(--line); margin: 2px 4px; }
+    #tool-options {
+      position: absolute;
+      top: 10px;
+      left: 66px;
+      z-index: 11;
+      width: 268px;
+      max-height: calc(100% - 60px);
+      overflow-y: auto;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      box-shadow: 0 6px 24px #0008;
+    }
+    #tool-options h3 { margin: 0; font-size: 14px; }
+    #tool-options .opts { display: flex; flex-direction: column; gap: 8px; }
+    #tool-options .shapes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+    #tool-options .shapes button { padding: .3em 0; font-size: 18px; }
+    #tool-options .shapes button.active { background: var(--select); border-color: var(--select); color: #06202c; }
+    #tool-options .field { grid-template-columns: 80px 1fr 64px; }
+    #tool-options .field.angle { grid-template-columns: 80px 1fr 96px; }
+    .field.angle .row { gap: 4px; }
+    .field.angle .row input { min-width: 0; padding: .35em .3em; }
+    .field.angle .row button { flex: none; padding: .3em .45em; font-size: 12px; }
+
+    #inspector {
+      position: absolute;
+      top: 64px;
+      right: 12px;
+      z-index: 10;
+      width: 300px;
+      max-height: calc(100% - 76px);
+      overflow-y: auto;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      box-shadow: 0 6px 24px #0008;
+    }
+    #inspector h3 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+    #inspector h3 .badge { background: var(--panel-2); color: var(--muted); font-weight: 500; }
+    #inspector h4 { margin: 8px 0 0; font-size: 13px; color: var(--muted); font-weight: 600; }
+    #inspector .stats { display: flex; flex-direction: column; gap: 6px; }
+    #inspector .stat > button:not(.stat-bar) { width: 28px; }
+    #inspector .stat-max { width: 52px !important; padding: .3em .3em; }
+    #inspector .inventory button { width: 26px; height: 28px; }
+    #inspector label { font-size: 12.5px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+    #inspector label.check { flex-direction: row; color: var(--text); font-size: 14px; }
+    #inspector textarea { min-height: 110px; resize: vertical; }
+    #inspector .maxes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    #inspector .scores { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; align-items: end; }
+    #inspector .scores input { padding-inline: .4em; text-align: center; }
+    #inspector .pdf { display: flex; gap: 6px; align-items: flex-end; }
+    #inspector .pdf label { flex: 1; min-width: 0; }
+    #inspector .pdf a { padding: .45em .7em; border: 1px solid var(--line); border-radius: 8px; color: var(--text); text-decoration: none; font-size: 13.5px; }
+    #inspector .pdf a:hover { border-color: var(--muted); }
+    #inspector a.link { color: var(--select); cursor: pointer; font-size: 13px; }
+
+    .preview { vector-effect: non-scaling-stroke; }
+    rect.preview { stroke-width: 2; }
+    rect.preview.reveal { fill: #4fc3f733; stroke: var(--select); }
+    rect.preview.hide { fill: #0008; stroke: var(--danger); }
+    path.preview { fill: none; stroke-linecap: round; stroke-linejoin: round; vector-effect: none; }
+    path.preview.reveal { stroke: #4fc3f766; }
+    path.preview.hide { stroke: #0009; }
+    .preview.shape { stroke-width: 2; }
+    .preview.shape.reveal { fill: #4fc3f733; stroke: var(--select); }
+    .preview.shape.hide { fill: #0008; stroke: var(--danger); }
+    .handle { fill: #fff; stroke: #06202c; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+    .handle-line { stroke: #fff; stroke-width: 1.5; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+    .walls .wall { fill: none; stroke: #ff9d3c; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+    .walls.off .wall { stroke-dasharray: 6 5; opacity: .6; }
+    .walls .wall.window { stroke: #7fd6ff; stroke-dasharray: 2 4; stroke-width: 4; }
+    .walls .wall.door { stroke: #e0b44c; stroke-width: 6; }
+    .walls .wall.door.open { stroke: #7ddc8a; stroke-dasharray: 3 5; }
+    .walls .wall.door.locked { stroke: var(--danger); }
+    .walls .wall.threshold { stroke: #c792ff; stroke-dasharray: 10 4 2 4; stroke-width: 3; }
+    .walls .wall.selected { stroke: var(--select); stroke-width: 6; }
+    .wall-draft { fill: none; stroke: #ff9d3c; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+    .wall-draft.door { stroke: #e0b44c; stroke-width: 6; }
+    .wall-draft.window { stroke: #7fd6ff; }
+    .wall-draft.threshold { stroke: #c792ff; }
+    .wall-draft.rubber { stroke-dasharray: 6 5; opacity: .8; }
+    .wall-point { fill: #ff9d3c; stroke: #1a1407; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+    .wall-point.hover { fill: #fff; }
+
+    /* Écran de démarrage : choix de la partie */
+    #saves { position: fixed; inset: 0; z-index: 30; overflow-y: auto; background: var(--bg); padding: 48px 16px; }
+    .saves-box { max-width: 600px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+    .saves-box header { display: flex; align-items: center; gap: 12px; }
+    .saves-box h1 { font-size: 26px; margin: 0; flex: 1; }
+    .saves-box h2 { font-size: 15px; margin: 0 0 8px; color: var(--muted); font-weight: 600; }
+    #save-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+    #save-list li { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+    #save-list li.current { border-color: var(--accent); }
+    #save-list .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    #save-list .info b { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #save-list .info small { color: var(--muted); }
+    #save-list .info input { font-size: 16px; font-weight: 600; }
+    #save-list .actions { display: flex; gap: 6px; flex: none; }
+    #save-form { display: flex; gap: 8px; }
+    #save-form input { flex: 1; font-size: 16px; padding: .5em .7em; }
+    @media (max-width: 520px) {
+      #save-list li { flex-wrap: wrap; }
+      #save-list .actions { width: 100%; justify-content: flex-end; }
+    }
+
+    #help { position: absolute; left: 12px; bottom: 10px; z-index: 10; color: var(--muted); font-size: 12px; background: #000a; padding: 4px 10px; border-radius: 6px; pointer-events: none; max-width: calc(100% - 340px); }
+  </style>
+</head>
+<body>
+  <aside id="panel">
+    <header>
+      <div class="game">
+        <h1 id="game-name">Écran MJ</h1>
+        <button id="open-saves" title="Changer de partie, en créer une, renommer...">Parties</button>
+      </div>
+      <nav class="tabs">
+        <button data-tab="play">Jouer</button>
+        <button data-tab="dice">Dés</button>
+        <button data-tab="prep">Préparer</button>
+      </nav>
+    </header>
+
+    <!-- Onglet Jouer : la TV, les persos, les PNJ, les images -->
+    <div class="tab" id="tab-play">
+      <section class="block">
+        <h2>Table et TV</h2>
+        <div class="body">
+          <div class="toggles">
+            <button id="curtain-toggle" title="Passe la TV et les téléphones au noir, le temps de préparer la suite. Les joueurs ne peuvent plus bouger.">Baisser le rideau</button>
+            <button id="freeze-toggle" title="Les joueurs voient toujours la carte mais ne peuvent plus bouger leur token. Toi, tu déplaces tout normalement.">Bloquer les déplacements</button>
+          </div>
+          <div class="seg" id="tv-follow" title="Ce que cadre la TV">
+            <button data-follow="1">Suivre les persos</button>
+            <button data-follow="0">Toute la carte</button>
+          </div>
+          <div id="on-tv" class="on-tv" hidden><span></span><button id="tv-clear">Retirer</button></div>
+        </div>
+      </section>
+
+      <section class="block">
+        <h2 title="Les téléphones des joueurs ne l'affichent pas">Chronomètre <small class="muted">TV et toi seulement</small></h2>
+        <div class="body">
+          <div id="timer-setup">
+            <div class="seg" id="timer-mode">
+              <button data-mode="down">Compte à rebours</button>
+              <button data-mode="up">Chrono</button>
+            </div>
+            <div class="timer-duration" id="timer-duration">
+              <input type="number" id="timer-min" min="0" max="999" value="2"> min
+              <input type="number" id="timer-sec" min="0" max="59" step="5" value="0"> s
+            </div>
+            <button class="primary" id="timer-start">Démarrer sur la TV</button>
+          </div>
+          <div id="timer-live" hidden>
+            <div class="timer-face"><span id="timer-face"></span><small id="timer-kind"></small></div>
+            <div class="timer-buttons">
+              <button id="timer-toggle" class="primary"></button>
+              <button id="timer-reset" title="Revenir au début, en pause">Remettre au début</button>
+            </div>
+            <div class="timer-buttons" id="timer-adjust">
+              <button data-add="-60">− 1 min</button>
+              <button data-add="-10">− 10 s</button>
+              <button data-add="10">+ 10 s</button>
+              <button data-add="60">+ 1 min</button>
+            </div>
+            <button id="timer-clear" class="danger">Retirer le chrono de la TV</button>
+          </div>
+        </div>
+      </section>
+
+      <details open>
+        <summary>Persos joueurs</summary>
+        <div class="body">
+          <ul id="char-list" class="list"></ul>
+          <button id="place-all">Placer tous les persos sur cette carte</button>
+          <details class="add">
+            <summary>+ Nouveau perso</summary>
+            <form id="char-form">
+              <input type="text" id="char-name" placeholder="Nom du personnage" required maxlength="60">
+              <select id="char-portrait" title="Images du dossier portraits/"></select>
+              <button class="primary">Ajouter le personnage</button>
+            </form>
+          </details>
+        </div>
+      </details>
+
+      <details open>
+        <summary>PNJ et monstres</summary>
+        <div class="body">
+          <label class="check" title="Le token posé reste invisible aux joueurs jusqu'à ce que tu décoches « Caché aux joueurs » dans sa fiche"><input type="checkbox" id="add-hidden" checked> Poser caché aux joueurs</label>
+          <ul id="npc-list" class="list"></ul>
+          <details class="add" id="npc-add">
+            <summary>+ Nouveau PNJ</summary>
+            <form id="npc-form">
+              <select id="npc-portrait" title="Images du dossier portraits/pnj/"></select>
+              <input type="text" id="npc-name" placeholder="Nom (ex. Gobelin, Voss)" maxlength="60">
+              <div class="seg" id="npc-kind">
+                <button type="button" data-unique="0" title="Un modèle : chaque token posé a ses propres PV (Gobelin 1, Gobelin 2...)">Générique</button>
+                <button type="button" data-unique="1" title="Un seul personnage, dont les PV le suivent d'une carte à l'autre">Unique</button>
+              </div>
+              <button class="primary">Créer le PNJ</button>
+            </form>
+          </details>
+        </div>
+      </details>
+
+      <details open>
+        <summary>Images pour la TV</summary>
+        <div class="body">
+          <div id="gallery" class="gallery"></div>
+        </div>
+      </details>
+    </div>
+
+    <!-- Onglet Dés : demander un jet aux joueurs, jets secrets, derniers résultats -->
+    <div class="tab" id="tab-dice" hidden>
+      <section class="block">
+        <h2>Demander un jet</h2>
+        <form class="body roll-form" id="roll-form">
+          <input type="text" id="roll-label" maxlength="80" placeholder="Pour quoi ? (Crocheter la serrure...)">
+          <div class="die-seg" id="roll-die" title="% : jet de réussite au d100. Les autres dés donnent juste un nombre (dégâts...)"></div>
+          <div class="roll-row" id="roll-pct-row">
+            <label class="pct" title="Le joueur réussit s'il fait ce nombre ou moins sur le d100">Réussite si ≤
+              <input type="number" id="roll-target" min="0" max="100" value="50" required> %</label>
+            <label class="check" title="Décoché : ni le joueur ni la TV ne voient le %, seulement Réussite ou Échec"><input type="checkbox" id="roll-show" checked> % visible</label>
+          </div>
+          <label class="check" id="roll-dis-row" title="Seulement pour les persos qui ont un désavantage : il sera perdu au lancer"><input type="checkbox" id="roll-dis"> <span id="roll-dis-text">Appliquer leur désavantage (−10 %)</span></label>
+          <div class="roll-who-head"><span>Qui lance ?</span><button type="button" id="roll-all">Tout le groupe</button></div>
+          <div class="roll-who" id="roll-who"></div>
+          <button class="primary" id="roll-ask">Demander le jet</button>
+          <p class="hint">Le joueur lance depuis son téléphone ; les dés roulent sur la TV. Critiques : 1 à 5 (réussite) et 96 à 100 (échec), quel que soit le %. ✚ : le perso a un avantage, ▬ : un désavantage.</p>
+        </form>
+      </section>
+
+      <section class="block" id="roll-pending-block" hidden>
+        <h2>En attente</h2>
+        <div class="body"><ul id="roll-pending" class="list"></ul></div>
+      </section>
+
+      <section class="block">
+        <h2>Lancer un dé toi-même</h2>
+        <form class="body roll-form" id="gm-die-form">
+          <input type="text" id="gm-die-label" maxlength="80" placeholder="Pour quoi ? (Dégâts du gobelin...)">
+          <div class="die-seg" id="gm-die"></div>
+          <div class="timer-buttons">
+            <button type="button" id="gm-die-tv" title="Tout le monde voit le dé rouler sur la TV">Sur la TV</button>
+            <button type="button" id="gm-die-secret" title="Seul ton écran affiche le résultat">En secret</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="block">
+        <h2>Lancers libres des joueurs</h2>
+        <div class="body">
+          <div class="seg" id="free-dice" title="Les joueurs lancent le dé qu'ils veulent depuis leur téléphone (au plus un toutes les 5 secondes)">
+            <button data-free="1">Autorisés</button>
+            <button data-free="0">Bloqués</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="block">
+        <h2>Derniers jets</h2>
+        <div class="body"><ul id="roll-log" class="list roll-log"></ul></div>
+      </section>
+    </div>
+
+    <!-- Onglet Préparer : la carte affichée, les cartes, la connexion des joueurs -->
+    <div class="tab" id="tab-prep" hidden>
+      <section class="block">
+        <h2>Cette carte</h2>
+        <div class="body">
+          <label class="field two">Nom sur la TV <input type="text" id="map-title" maxlength="80"></label>
+          <label class="field two" title="Taille d'une case de la carte, en pixels de l'image : c'est l'unité des tokens, de la vision et du pinceau">Taille de case <input type="number" id="cell-size" min="5" step="0.5"></label>
+          <label class="field two" title="Assombrit ta carte comme le téléphone d'un perso (ou la TV), pour vérifier tes murs">Voir comme <select id="view-as"></select></label>
+        </div>
+      </section>
+
+      <details open>
+        <summary>Cartes</summary>
+        <div class="body">
+          <ul id="map-list" class="list"></ul>
+          <p class="hint">Dépose tes images dans <code>maps/</code>, elles apparaissent ici toutes seules.</p>
+        </div>
+      </details>
+
+      <details>
+        <summary>Connexion des joueurs</summary>
+        <div class="body">
+          <div class="share">
+            <img src="/qr.svg" alt="QR code joueurs">
+            <div>
+              <code id="player-url"></code>
+              <label class="check"><input type="checkbox" id="show-qr"> QR code sur la TV</label>
+              <a href="/table" target="_blank">Ouvrir l'écran TV</a>
+            </div>
+          </div>
+        </div>
+      </details>
+    </div>
+  </aside>
+
+  <main>
+    <div id="viewport" class="viewport"></div>
+    <div id="banner"></div>
+
+    <nav id="toolbar">
+      <button data-tool="move" title="Déplacer et sélectionner (V)">✋<kbd>V</kbd></button>
+      <button data-tool="fog" title="Brouillard (B)">☁<kbd>B</kbd></button>
+      <button data-tool="wall" title="Murs, portes et fenêtres (M)">▥<kbd>M</kbd></button>
+      <button data-tool="note" title="Note MJ, invisible aux joueurs (N)">✎<kbd>N</kbd></button>
+      <hr>
+      <button id="ping-tool" title="Ping : clique un endroit pour le montrer à tous (P, ou Alt+clic)">◎<kbd>P</kbd></button>
+    </nav>
+
+    <div id="tool-options" hidden>
+      <div id="fog-options" class="opts" hidden>
+        <h3>Brouillard</h3>
+        <label class="check"><input type="checkbox" id="fog-enabled"> Actif sur cette carte</label>
+        <div class="seg" id="fog-mode">
+          <button data-mode="reveal">Révéler</button>
+          <button data-mode="hide">Cacher</button>
+        </div>
+        <div class="shapes" id="fog-shapes">
+          <button data-shape="rect" title="Rectangle : glisse d'un coin à l'autre">▭</button>
+          <button data-shape="tri" title="Triangle : glisse d'un coin à l'autre">△</button>
+          <button data-shape="circle" title="Cercle : glisse du centre vers le bord">◯</button>
+          <button data-shape="brush" title="Pinceau : peins la zone">∿</button>
+        </div>
+        <div class="field angle" id="angle-field" title="Orientation des rectangles et triangles, pratique pour une carte penchée">Orientation <input type="range" id="angle" min="-180" max="180" step="1"><span class="row"><input type="number" id="angle-n" min="-180" max="180" step="1"><button id="angle-reset" title="Remettre droit (0°)">0°</button></span></div>
+        <div class="field" id="brush-field">Pinceau <input type="range" id="brush" min="0.25" max="5" step="0.25" value="1"><span id="brush-value"></span></div>
+        <div class="row">
+          <button id="fog-undo" title="Ctrl+Z">Annuler</button>
+          <button id="fog-hide-all">Tout cacher</button>
+          <button id="fog-reveal-all">Tout révéler</button>
+        </div>
+      </div>
+      <div id="wall-options" class="opts" hidden>
+        <h3>Murs et vision</h3>
+        <label class="check" title="Chaque téléphone ne montre que ce que voit son perso, la TV ce que voit le groupe, et les murs bloquent les tokens des joueurs"><input type="checkbox" id="vision-enabled"> Actifs sur cette carte</label>
+        <div class="seg four" id="wall-kind">
+          <button data-kind="wall" title="Bloque la vue et le passage">Mur</button>
+          <button data-kind="door" title="Deux clics, d'un montant à l'autre. Fermée, elle bloque la vue et le passage">Porte</button>
+          <button data-kind="window" title="Laisse passer la vue (réduite au-delà), pas les tokens">Fenêtre</button>
+          <button data-kind="threshold" title="Invisible pour les joueurs, ne bloque rien, mais réduit la vue au-delà : à poser en travers d'une ouverture sans porte">Seuil</button>
+        </div>
+        <div class="row">
+          <button id="wall-undo" title="Ctrl+Z">Annuler le dernier</button>
+          <button id="wall-clear" class="danger">Tout effacer</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="inspector" hidden></div>
+    <div id="help"></div>
+  </main>
+
+  <section id="saves" hidden>
+    <div class="saves-box">
+      <header>
+        <h1>Tes parties</h1>
+        <button id="saves-close" hidden>Retour à la partie</button>
+      </header>
+      <div>
+        <h2>Reprendre une partie</h2>
+        <ul id="save-list"></ul>
+      </div>
+      <div>
+        <h2>Nouvelle partie</h2>
+        <form id="save-form">
+          <input type="text" id="save-name" placeholder="Nom de la partie, ex. La Crypte maudite" maxlength="60" required>
+          <button class="primary">Créer et ouvrir</button>
+        </form>
+      </div>
+      <p class="hint">Chaque partie garde ses persos, ses PNJ, ses tokens, son brouillard et tes notes. Les images des dossiers <code>maps/</code>, <code>portraits/</code> et <code>images/</code> sont communes à toutes les parties.</p>
+    </div>
+  </section>
+
+  <div id="offline" class="offline" hidden>Serveur injoignable, reconnexion...</div>
+
+  <script type="module" src="/static/mj.js"></script>
+</body>
+</html>

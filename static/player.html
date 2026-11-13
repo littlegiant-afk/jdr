@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#15161a">
+  <title>Table de JDR</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    body { overflow: hidden; overscroll-behavior: none; }
+    #viewport { position: fixed; inset: 0; }
+
+    #topbar {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: calc(env(safe-area-inset-top, 0px) + 8px) 12px 8px;
+      background: linear-gradient(#000c, #0000);
+      pointer-events: none;
+    }
+    #topbar > * { pointer-events: auto; }
+    /* Portrait + nom : un bouton pour changer de perso */
+    #me { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 0; background: none; border: 0; text-align: left; }
+    #me-swap { flex: none; font-size: 15px; padding: .2em .45em; border-radius: 99px; background: #000a; border: 1px solid #fff4; color: var(--muted); }
+    #me-avatar { width: 40px; height: 40px; border-radius: 50%; border: 2px solid var(--accent); background: #5a4a6e center / cover; flex: none; }
+    #me-name { font-weight: 600; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 1px 3px #000; }
+    #me-name small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+    #topbar button:not(#me) { background: #000a; backdrop-filter: blur(4px); padding: .5em .7em; }
+    #topbar button.on { background: var(--accent); border-color: var(--accent); color: #1a1407; font-weight: 600; }
+
+    #picker {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      overflow-y: auto;
+      background: var(--bg);
+      padding: calc(env(safe-area-inset-top, 0px) + 24px) 16px calc(env(safe-area-inset-bottom, 0px) + 24px);
+    }
+    #picker header { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+    #picker h1 { font-size: 22px; margin: 0; flex: 1; }
+    #picker p { color: var(--muted); margin: 0 0 20px; }
+    #choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; }
+    .choice { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 8px; background: var(--panel); border-radius: 14px; }
+    .choice .face { width: 84px; height: 84px; border-radius: 50%; background: #5a4a6e center / cover; border: 3px solid #ece6d6; display: grid; place-items: center; font-size: 28px; font-weight: 700; }
+    .choice.current { outline: 2px solid var(--accent); }
+    .choice span { font-weight: 600; text-align: center; overflow-wrap: anywhere; }
+
+    #sheet {
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      z-index: 10;
+      display: flex;
+      align-items: flex-end;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 18px 10px calc(env(safe-area-inset-bottom, 0px) + 10px);
+      background: linear-gradient(#0000, #000d 35%);
+      pointer-events: none;
+    }
+    #sheet > * { pointer-events: auto; }
+    #posture { flex-basis: 100%; }
+    /* Les messages passent au-dessus de la posture et des barres, sans les cacher */
+    #toast { bottom: calc(env(safe-area-inset-bottom, 0px) + 175px); max-width: calc(100% - 24px); text-align: center; white-space: normal; }
+    #posture button:not(.on) { background: #000a; backdrop-filter: blur(4px); }
+    #panel-posture { margin-top: 14px; }
+    #stats { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+    #stats:empty { visibility: hidden; }
+    #open-inventory { background: #000a; backdrop-filter: blur(4px); padding: .55em .8em; flex: none; }
+
+    #inventory-panel {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      overflow-y: auto;
+      background: var(--bg);
+      padding: calc(env(safe-area-inset-top, 0px) + 16px) 14px calc(env(safe-area-inset-bottom, 0px) + 24px);
+    }
+    #inventory-panel header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+    #inventory-panel h1 { font-size: 20px; margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    #inventory-panel h2 { font-size: 14px; color: var(--muted); margin: 18px 0 8px; }
+    #inventory-panel #panel-stats { display: flex; flex-direction: column; gap: 6px; }
+    #sheet-pdf { display: block; margin-top: 14px; padding: .75em; text-align: center; border-radius: 10px; background: var(--panel); border: 1px solid var(--accent); color: var(--accent); font-weight: 600; text-decoration: none; }
+    #inventory-panel input { font-size: 16px; } /* 16px : évite le zoom automatique de l'iPhone */
+    /* Déplacements bloqués par le MJ, sous la barre du haut */
+    #frozen {
+      position: fixed;
+      top: calc(env(safe-area-inset-top, 0px) + 62px);
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      padding: .35em .9em;
+      border-radius: 99px;
+      background: #000c;
+      border: 1px solid #e0b44c88;
+      color: #e0b44c;
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+
+    /* Rideau du MJ : écran au noir, la fiche reste accessible */
+    #curtain {
+      position: fixed;
+      inset: 0;
+      z-index: 15;
+      display: grid;
+      place-items: center;
+      background: #050507;
+      text-align: center;
+      padding: 2em;
+      animation: fade-in .6s both;
+    }
+    #curtain h1 { margin: 0; font-size: 30px; font-weight: 600; letter-spacing: .04em; color: #ece6d6; }
+    #curtain h1::after { content: ''; display: block; width: 40%; height: 2px; margin: .4em auto 0; background: var(--accent); }
+    #curtain p { color: var(--muted); margin: 1em 0 1.6em; }
+    @keyframes fade-in { from { opacity: 0; } }
+    /* Jet de dés demandé par le MJ : par-dessus tout le reste */
+    #roll-card {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: grid;
+      place-items: center;
+      padding: 16px;
+      background: #000c;
+      backdrop-filter: blur(4px);
+      animation: fade-in .3s both;
+    }
+    #roll-card .card { width: 100%; max-width: 420px; background: var(--panel); border: 2px solid var(--accent); border-radius: 18px; padding: 20px 18px; text-align: center; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 10px 40px #000a; }
+    #roll-card .ask { margin: 0; color: var(--muted); font-size: 14px; }
+    #roll-card h2 { margin: 0; font-size: 24px; overflow-wrap: anywhere; }
+    #roll-card .target { margin: 0; font-size: 16px; }
+    #roll-card .dice { height: 140px; margin: 4px 0; }
+    #roll-card .value { font-size: 56px; font-weight: 800; line-height: 1; }
+    #roll-card .value small { font-size: .4em; color: var(--muted); font-weight: 600; }
+    #roll-card .outcome { font-size: 30px; animation: outcome-in .45s both; }
+    #roll-card .posture-line { font-size: 14px; color: var(--muted); margin-top: 6px; }
+    #roll-card #roll-go, #roll-card #roll-close { font-size: 18px; padding: .8em; }
+    .adv-check { display: flex; align-items: center; justify-content: center; gap: 10px; padding: .6em; border-radius: 10px; background: #3fae5c22; border: 1px solid #3fae5c88; color: #8fe0a4; font-weight: 600; font-size: 16px; }
+    .adv-check input { width: 22px; height: 22px; accent-color: #3fae5c; }
+    #roll-card .sub { margin: 0; color: var(--muted); font-size: 14px; }
+
+    /* Lancer libre : choix du dé */
+    #dice-picker { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; background: #000c; backdrop-filter: blur(4px); animation: fade-in .3s both; }
+    #dice-picker .card { width: 100%; max-width: 420px; background: var(--panel); border: 2px solid var(--accent); border-radius: 18px; padding: 20px 18px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
+    #dice-picker h2 { margin: 0; font-size: 22px; }
+    .dice-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .dice-grid button { aspect-ratio: 1; font-size: 20px; font-weight: 800; padding: 0; border-radius: 14px; }
+    .dice-grid button.wide { grid-column: span 2; aspect-ratio: auto; }
+    #dice-picker .hint { margin: 0; color: var(--muted); font-size: 13px; }
+
+    /* Avantage / désavantage du perso */
+    #mods { flex-basis: 100%; display: flex; gap: 6px; justify-content: center; }
+    #mods:empty { display: none; }
+    .mod { font-size: 13px; font-weight: 700; padding: .25em .8em; border-radius: 99px; background: #000b; }
+    .mod.adv { color: #8fe0a4; border: 1px solid #3fae5c; }
+    .mod.dis { color: #ff8a80; border: 1px solid #e2574c; }
+    #sheet .side { display: flex; flex-direction: column; gap: 6px; flex: none; }
+    #open-dice { background: #000a; backdrop-filter: blur(4px); padding: .55em .8em; }
+    #inventory-panel .change { margin-top: 28px; width: 100%; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <main id="viewport" class="viewport">
+    <div id="waiting" class="message">En attente de la carte du MJ...</div>
+  </main>
+
+  <div id="topbar" hidden>
+    <button id="me" title="Changer de personnage">
+      <div id="me-avatar"></div>
+      <div id="me-name"></div>
+      <span id="me-swap" aria-hidden="true">⇄</span>
+    </button>
+    <button id="ping" title="Montrer un endroit de la carte à tout le monde">Ping</button>
+    <button id="find-me" title="Centrer sur mon perso">Moi</button>
+    <button id="fit" title="Voir toute la carte">Carte</button>
+  </div>
+
+  <div id="frozen" hidden>Le MJ a bloqué les déplacements</div>
+
+  <div id="sheet" hidden>
+    <div id="posture"></div>
+    <div id="mods"></div>
+    <div id="stats"></div>
+    <div class="side">
+      <button id="open-dice" hidden title="Lancer un dé">🎲 Dés</button>
+      <button id="open-inventory">Fiche</button>
+    </div>
+  </div>
+
+  <section id="inventory-panel" hidden>
+    <header>
+      <h1 id="inventory-title">Inventaire</h1>
+      <button id="close-inventory" class="primary">Retour à la carte</button>
+    </header>
+    <div id="panel-stats"></div>
+    <div id="panel-posture"></div>
+    <a id="sheet-pdf" target="_blank" rel="noopener" hidden>Ouvrir ma fiche de perso (PDF)</a>
+    <h2>Ce que je possède</h2>
+    <div id="inventory"></div>
+    <button id="change" class="change">Changer de personnage</button>
+  </section>
+
+  <section id="picker" hidden>
+    <header>
+      <h1>Qui joues-tu ?</h1>
+      <button id="picker-cancel" hidden>Retour</button>
+    </header>
+    <p>Choisis ton personnage. Tu pourras ensuite déplacer son token sur la carte.</p>
+    <div id="choices"></div>
+  </section>
+
+  <div id="curtain" hidden>
+    <div>
+      <h1></h1>
+      <p>La partie reprend dans un instant...</p>
+      <button id="curtain-sheet">Ma fiche</button>
+    </div>
+  </div>
+
+  <section id="roll-card" hidden>
+    <div class="card">
+      <p class="ask">Le MJ te demande un jet</p>
+      <h2></h2>
+      <p class="target"></p>
+      <div class="dice"></div>
+      <div class="result" hidden><div class="value"></div><div class="outcome"></div><div class="posture-line"></div></div>
+      <label id="roll-advantage" class="adv-check" hidden><input type="checkbox"> ✚ Utiliser mon avantage (+10 %)</label>
+      <button id="roll-go" class="primary">Lancer les dés</button>
+      <button id="roll-close" hidden>OK</button>
+    </div>
+  </section>
+
+  <section id="dice-picker" hidden>
+    <div class="card">
+      <h2>Lancer un dé</h2>
+      <div class="dice-grid" id="dice-grid"></div>
+      <p class="hint">Le résultat s'affiche sur la TV.</p>
+      <button id="dice-cancel">Annuler</button>
+    </div>
+  </section>
+
+  <div id="toast" class="toast" hidden></div>
+  <div id="offline" class="offline" hidden>Connexion perdue, reconnexion...</div>
+
+  <script type="module" src="/static/player.js"></script>
+</body>
+</html>
