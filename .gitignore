@@ -218,3 +218,26 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Table de JDR
+
+# Sauvegarde de la partie (positions des tokens, brouillard, notes du MJ)
+data/
+
+# Cartes, portraits, images à montrer et fiches PDF : ce sont tes fichiers, elles restent sur ton PC
+maps/*
+!maps/.gitkeep
+portraits/*
+!portraits/.gitkeep
+images/*
+!images/.gitkeep
+fiches/*
+!fiches/.gitkeep
+
+# Fichiers système et éditeurs
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+.idea/
