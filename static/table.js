@@ -10,6 +10,7 @@
 import { Board } from './board.js';
 import { $, connect, el, formatClock, imageUrl, playerColor, portraitUrl, POSTURES, postureLine, rollOdds, timerState } from './common.js';
 import { OUTCOMES, rollDice } from './dice.js';
+import { playEffect, shakes } from './effects.js';
 
 let view = null;
 let mapName = null;
@@ -28,6 +29,7 @@ connect('table', msg => {
     const who = msg.by === 'gm' ? 'MJ' : view.characters[msg.by]?.name ?? '';
     board.ping(msg.x, msg.y, playerColor(view.characters, msg.by), who);
   } else if (msg.type === 'gift') {
+    giftEffect(msg);
     giftQueue.push(msg);
     playGifts();
   } else if (msg.type === 'roll' && !msg.secret) {
@@ -152,6 +154,21 @@ async function showRoll(r) {
   box.hidden = true;
 }
 
+// Effet visuel d'un don, autour du token de celui qui l'utilise (d'un soin : de celui qu'il soigne).
+// Seulement si le token est sur la carte affichée ; sinon au centre de l'écran.
+function giftEffect(g) {
+  if (!g.effect) return;
+  const who = g.effect === 'soin' && g.target_id ? g.target_id : g.character_id;
+  playEffect(g.effect, g.power, () => (view?.tv.curtain ? null : board.screenPos(who)));
+  if (shakes(g.effect)) {
+    const vp = $('#viewport');
+    vp.classList.remove('shake');
+    void vp.offsetWidth;
+    vp.classList.add('shake');
+    setTimeout(() => vp.classList.remove('shake'), 600);
+  }
+}
+
 // Dons utilisés : un bandeau chacun, l'un après l'autre.
 const giftQueue = [];
 let showingGift = false;
@@ -165,7 +182,7 @@ async function playGifts() {
     box.style.setProperty('--c', view ? playerColor(view.characters, g.character_id) : '#fff');
     box.querySelector('.who').textContent = `${g.name} utilise`;
     box.querySelector('h2').textContent = g.amount != null ? `${g.gift} (X = ${g.amount})` : g.gift;
-    box.querySelector('.cost').textContent = [g.cost ? `−${g.cost.replace(' · ', ' · −')}` : '',
+    box.querySelector('.cost').textContent = [g.cost,
       g.target_name ? `${g.target_name} +${g.healed} PV` : ''].filter(Boolean).join(' · ');
     box.querySelector('p').textContent = g.description;
     box.classList.remove('leaving');

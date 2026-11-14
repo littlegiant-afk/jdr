@@ -443,3 +443,7 @@ input[type=text], input[type=number], select, textarea {
 .gift-allies button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); font-weight: 700; }
 .gift-allies small { color: var(--muted); font-weight: 400; white-space: nowrap; }
 .gift-picker .primary { font-size: 17px; padding: .75em; }
+
+/* Éclair de couleur sur le téléphone quand on utilise un don */
+.gift-flash { position: fixed; inset: 0; z-index: 60; pointer-events: none; background: radial-gradient(circle, color-mix(in srgb, var(--c) 55%, transparent), color-mix(in srgb, var(--c) 20%, transparent)); animation: gift-flash .8s ease-out both; }
+@keyframes gift-flash { from { opacity: 1; } to { opacity: 0; } }

@@ -96,7 +96,22 @@ Quand le fichier JSON change (montée de niveau, nouveau don...), l'appli le rel
 
 **Équipement** : chaque objet de l'équipement de la fiche arrive dans l'inventaire du perso, avec une quantité de 1 et sa description en petit dessous. Le joueur (ou toi) le gère comme les autres objets : − / + pour la quantité, × pour le retirer. Quand le JSON gagne un nouvel objet, il est ajouté à l'inventaire ; un objet retiré ne revient jamais tout seul, et les quantités ne sont jamais touchées. Un objet déjà dans l'inventaire sous le même nom n'est pas ajouté une deuxième fois.
 
-Sur son téléphone, dans « Fiche », le joueur voit tout ce que dit sa fiche. Chaque don a un bouton **Utiliser** : son coût est retiré de ses barres et la TV l'annonce (« Durgrim utilise Tête la première, −2 psy »). Il faut assez de psy ; les PV, eux, peuvent descendre jusqu'à 0. Un don au coût « X » ouvre un choix : − / + pour régler X (jusqu'à la psy disponible), et la description se met à jour (« Soigne **3** PV pour **3** psy »). Un don de soin demande en plus qui soigner, lui-même ou un autre perso : les PV sont rendus tout seuls, sans dépasser le max, et la TV l'annonce (« Durgar +3 PV »). L'appli reconnaît un don de soin à sa description (« Soigne X PV... », « soigne 2 PV ») ou au champ `"soin"`. En posture Focus, tout don qui coûte de la psy en coûte 1 de moins : 3 psy → 2, 1 psy → gratuit, X psy → X − 1 (le choix de X va donc jusqu'à sa psy + 1). La fiche affiche le coût réduit, marqué « (Focus) ». Tu peux aussi utiliser un don à la place du joueur, depuis sa fiche sur ton écran. Un joueur ne reçoit que sa propre fiche, pas celle des autres.
+Sur son téléphone, dans « Fiche », le joueur voit tout ce que dit sa fiche. Chaque don a un bouton **Utiliser** : son coût est retiré de ses barres et la TV l'annonce (« Durgrim utilise Tête la première, −2 psy »). Il faut assez de psy ; les PV, eux, peuvent descendre jusqu'à 0. Un don au coût « X » ouvre un choix : − / + pour régler X (jusqu'à la psy disponible), et la description se met à jour (« Soigne **3** PV pour **3** psy »). Un don de soin demande en plus qui soigner, lui-même ou un autre perso : les PV sont rendus tout seuls, sans dépasser le max, et la TV l'annonce (« Durgar +3 PV »). L'appli reconnaît un don de soin à sa description (« Soigne X PV... », « soigne 2 PV ») ou au champ `"soin"`. En posture Focus, tout don qui coûte de la psy en coûte 1 de moins : 3 psy → 2, 1 psy → gratuit, X psy → X − 1 (le choix de X va donc jusqu'à sa psy + 1). La fiche affiche le coût réduit, marqué « (Focus) ». Tu peux aussi utiliser un don à la place du joueur, depuis sa fiche sur ton écran.
+
+**Effets des dons sur la TV** : quand un don est utilisé, un effet jaillit autour du token du perso sur la TV, pendant le bandeau qui l'annonce. Pour un soin, il apparaît autour de celui qui est soigné. Si le token n'est pas sur la carte affichée, l'effet apparaît au centre de l'écran. Plus le don coûte cher (X compris), plus l'effet est grand. Le téléphone du joueur vibre (sauf sur iPhone) et s'illumine un instant de la couleur de l'effet. Dans la fiche, l'icône devant le nom d'un don montre son effet.
+
+| Effet | | Deviné d'après les mots |
+|---|---|---|
+| `feu` 🔥 | flammes qui montent, braises projetées | feu, flamme, brûle, enflamme, combustion, pyro... |
+| `vent` 💨 | bourrasques qui tourbillonnent | vent, zéphyr, souffle, brise, air, tempête... |
+| `fumee` 🌫️ | nuages gris qui gonflent | fumée, suie, brume, brouillard, nuage, cendre |
+| `terre` 🪨 | onde de choc, éclats de roche, la carte tremble | pierre, roc, terre, mur, tête, charge, renverse, frappe... |
+| `soin` 💚 | croix et étincelles vertes qui montent | soigne, soin, guérit, vitalité |
+| `foudre` ⚡ | éclairs qui tombent sur le token, la carte tremble | foudre, éclair, électrique, orage |
+| `glace` ❄️ | éclats de glace en étoile, anneau de givre | glace, givre, gel, froid |
+| `magie` ✨ | étincelles violettes et dorées en spirale | tout le reste |
+
+L'appli prend le champ `"effet"` du don s'il y est, sinon elle devine d'après le nom et la description (dans l'ordre du tableau, en commençant par le soin et la fumée : « Suie : déflagration de fumée » donne de la fumée, pas du feu). Un joueur ne reçoit que sa propre fiche, pas celle des autres.
 
 Le dossier `joueurs/fiches/` n'est pas protégé : un joueur qui connaît le nom d'un fichier peut ouvrir le PDF d'un autre. (L'ancien dossier `fiches/` est déplacé tout seul dans `joueurs/fiches/` au démarrage.)
 
@@ -126,7 +141,7 @@ Le dossier `joueurs/fiches/` n'est pas protégé : un joueur qui connaît le nom
     { "nom": "Tête la première", "cout_psy": 2, "description": "Charge : +1D6 dégâts et renverse la cible" },
     { "nom": "Utilise ta tête !", "cout_psy": 2, "cout_pv": 4, "description": "..." },
     { "nom": "Injections de vitalité", "cout": "X psy", "description": "Soigne X PV pour X psy dépensés" },
-    { "nom": "Feu d'enfer", "cout_psy": 3, "description": "1d8 + 3 de feu sur une zone" },
+    { "nom": "Feu d'enfer", "cout_psy": 3, "effet": "feu", "description": "1d8 + 3 de feu sur une zone" },
     { "nom": "Encaisser les coups", "passif": true, "description": "Réduit les dégâts subis de 1" }
   ],
   "equipement": [
@@ -143,12 +158,12 @@ Le dossier `joueurs/fiches/` n'est pas protégé : un joueur qui connaît le nom
 | `posture` | posture de base : `focus`, `offensive` ou `defensive` (accents et majuscules acceptés) |
 | `langues` | une liste, ou un texte séparé par des virgules |
 | `competences` | `nom` et `bonus` en % (ajouté au jet quand tu choisis la compétence), `description` facultative |
-| `dons` | `nom`, `description`, et le coût : soit `cout` en texte comme sur la fiche (`"2 psy"`, `"X psy"`, `"2 psy / 4 pv"`, `"Passif"`), soit `cout_psy` et `cout_pv` (un nombre ou `"X"`). En plus, facultatifs : `passif: true` (pas de bouton Utiliser), `soin` (PV rendus : un nombre ou `"X"`, si la description ne dit pas « Soigne ... PV ») |
+| `dons` | `nom`, `description`, et le coût : soit `cout` en texte comme sur la fiche (`"2 psy"`, `"X psy"`, `"2 psy / 4 pv"`, `"Passif"`), soit `cout_psy` et `cout_pv` (un nombre ou `"X"`). En plus, facultatifs : `passif: true` (pas de bouton Utiliser), `effet` (effet visuel sur la TV : `feu`, `vent`, `fumee`, `terre`, `soin`, `foudre`, `glace` ou `magie` ; deviné s'il manque), `soin` (PV rendus : un nombre ou `"X"`, si la description ne dit pas « Soigne ... PV ») |
 | `equipement` | `nom` et `description` (ou juste un texte par objet) : chaque objet arrive dans l'inventaire du perso, quantité 1 |
 
 Un joueur qui s'est trompé de perso touche son portrait ou son nom, en haut de l'écran (icône ⇄), pour revenir au choix des persos. Le bouton « Retour » le ramène à son perso actuel s'il ne veut finalement pas en changer.
 
-Clique sur un token pour changer son nom, son portrait, sa taille (Minuscule ¼ de case, Normal ½ case, Grand 1 case, Énorme 2×2 ou Gigantesque 3×3 ; un nouveau token est Normal), le cacher, le dupliquer ou le supprimer.
+Clique sur un token pour changer son nom, son portrait, sa taille (Minuscule ¼ de case, Normal ½ case, Grand 1 case, Énorme 2×2 ou Gigantesque 3×3 ; un nouveau token est Normal), le cacher, le dupliquer ou le supprimer. « Dupliquer » pose juste à côté une copie identique d'un PNJ générique ou d'un token libre : mêmes PV et psy (max et actuels), même posture, et pour un générique le numéro suivant (Gobelin 3).
 
 ### PNJ et monstres
 

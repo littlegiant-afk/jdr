@@ -55,6 +55,20 @@ DICE = (4, 6, 8, 10, 12, 20, 100)  # dés possibles (le d100 sert aux jets de %)
 FOCUS_GIFT_DISCOUNT = 1  # en posture Focus, un don qui coûte de la psy en coûte 1 de moins (X psy : X - 1)
 SCORES = ("physique", "social", "mental")  # les trois stats d'une fiche, en %
 PROFILE_LIMIT = 60  # compétences, dons, objets ou langues par fiche
+# Effets visuels des dons sur la TV (voir static/effects.js). Un don a celui de son champ "effet",
+# sinon celui que devine EFFECT_GUESSES d'après son nom et sa description, sinon "magie".
+EFFECTS = ("feu", "vent", "fumee", "terre", "soin", "foudre", "glace", "magie")
+EFFECT_ALIASES = {"flamme": "feu", "air": "vent", "brume": "fumee", "fumée": "fumee", "pierre": "terre",
+                  "eclair": "foudre", "givre": "glace"}
+EFFECT_GUESSES = [  # dans l'ordre : le premier qui correspond gagne (« Suie : déflagration de fumée » -> fumée)
+    ("soin", r"\b(soign|soin|gueri|vitalite|regenere)"),
+    ("fumee", r"\b(fumee|suie|brume|brouillard|nuage|cendre)"),
+    ("feu", r"\b(feu|flamm|brul|enflamm|combust|incend|pyro|braise)"),
+    ("foudre", r"\b(foudre|eclair|electr|orage)"),
+    ("glace", r"\b(glace|givre|gel|froid)"),
+    ("vent", r"\b(vent|zephyr|souffle|brise|air|tempete|bourrasque)"),
+    ("terre", r"\b(pierre|roc|terre|mur|tete|charge|renvers|frapp|fracass|seisme)"),
+]
 ADVANTAGE_BONUS = 10  # avantage : +10 % sur un jet (au choix du joueur) ; désavantage : -10 % (au choix du MJ)
 FREE_ROLL_INTERVAL = 5.0  # secondes minimum entre deux lancers libres d'un même joueur
 RECENT_ROLLS = 15  # derniers jets gardés pour l'écran MJ (en mémoire seulement)
@@ -340,7 +354,27 @@ def parse_gift(item, field):
             "cout_psy": sheet_cost(item.get("cout_psy", psy), f"{field} : cout_psy"),
             "cout_pv": sheet_cost(item.get("cout_pv", hp), f"{field} : cout_pv"),
             "soin": parse_heal(item, description, f"{field} : soin"),
+            "effet": parse_effect(item, name, description, f"{field} : effet"),
             "passif": bool(item.get("passif", passive))}
+
+
+def parse_effect(item, name, description, field):
+    """Effet visuel d'un don : son champ "effet", ou deviné d'après son nom et sa description."""
+    effect = item.get("effet")
+    if effect is not None and effect != "":
+        effect = plain(sheet_text(effect, 20, field))
+        effect = EFFECT_ALIASES.get(effect, effect)
+        if effect not in EFFECTS:
+            raise ValueError(f"« {field} » : {', '.join(EFFECTS)}, pas {item['effet']!r}")
+        return effect
+    words = plain(f"{name} {description}")
+    return next((effect for effect, pattern in EFFECT_GUESSES if re.search(pattern, words)), "magie")
+
+
+def gift_power(gift, amount):
+    """Force de l'effet visuel, de 0.8 à 3 selon ce que coûte le don (X compris, avant le Focus)."""
+    spent = sum(amount if cost == "X" else cost for cost in (gift["cout_psy"], gift["cout_pv"]))
+    return round(min(3.0, 0.8 + 0.25 * spent), 2)
 
 
 def gift_amount(gift, amount):
@@ -1320,13 +1354,14 @@ class Game:
             before = target["hp"]
             target["hp"] = min(target["hp_max"], target["hp"] + (amount if gift["soin"] == "X" else gift["soin"]))
             healed = target["hp"] - before
-        # Coût annoncé : « 2 psy (Focus) » quand la posture l'a réduit, même à 0.
+        # Coût annoncé : « −2 psy (Focus) » quand la posture l'a réduit, « gratuit (Focus) » à 0.
         focus = character["posture"] == "focus" and gift["cout_psy"] != 0
-        cost = " · ".join(part for part in (f"{psy} psy{' (Focus)' if focus else ''}" if psy or focus else "",
-                                            f"{hp} PV" if hp else "") if part)
+        psy_text = f"−{psy} psy" if psy else "gratuit" if focus else ""
+        cost = " · ".join(part for part in (f"{psy_text} (Focus)" if focus else psy_text, f"−{hp} PV" if hp else "") if part)
         description = re.sub(r"\bX\b", str(amount), gift["description"]) if amount is not None else gift["description"]
         return {"type": "gift", "character_id": character["id"], "name": character["name"],
                 "gift": gift["nom"], "description": description, "cost": cost, "amount": amount,
+        "effect": gift["effet"], "power": gift_power(gift, amount),
                 "target_id": target["id"] if target else None, "target_name": target["name"] if target else None,
                 "healed": healed}
 
@@ -1532,10 +1567,18 @@ class Game:
             hidden=bool(t.get("hidden", False)),
         )
         if not cid and not (npc and npc["unique"]):
-            # PNJ générique (barres pleines, prises sur sa fiche) ou token libre.
-            source = npc or t
+            # PNJ générique ou token libre : ses propres barres et sa posture. Un token dupliqué
+            # arrive avec les siennes (max, valeurs actuelles, posture) et les garde ; un nouveau
+            # PNJ générique prend les max de sa fiche, barres pleines.
+            copy = "hp_max" in t
+            source = t if copy or not npc else npc
             for key in ("hp_max", "psy_max"):
-                token[key[:-4]] = token[key] = count(source.get(key, 0), 0, STAT_LIMIT)
+                stat = key[:-4]
+                token[key] = count(source.get(key, 0), 0, STAT_LIMIT)
+                token[stat] = count(t.get(stat, token[key]), 0, token[key]) if copy else token[key]
+            if copy:
+                token["posture"] = posture_name(t.get("posture", "focus"))
+                token["posture_visible"] = bool(t.get("posture_visible", True))
         m["tokens"][token["id"]] = token
 
     def op_token_update(self, msg):

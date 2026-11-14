@@ -1,7 +1,7 @@
 // Écran du téléphone d'un joueur : choisir son perso, puis déplacer son token.
 
 import { Board } from './board.js';
-import { $, connect, el, giftText, oddsText, playerColor, portraitUrl, POSTURES, postureLine, postureSeg, rollDetailText, rollOdds, sheetUrl, storage } from './common.js';
+import { $, connect, EFFECTS, el, giftText, oddsText, playerColor, portraitUrl, POSTURES, postureLine, postureSeg, rollDetailText, rollOdds, sheetUrl, storage } from './common.js';
 import { DICE, OUTCOMES, rollDice } from './dice.js';
 import { renderInventory, renderProfile, renderStats } from './sheet.js';
 import { canReachDoor } from './sight.js';
@@ -85,12 +85,22 @@ function onMessage(msg) {
     showRollResult(msg); // mon lancer libre
   } else if (msg.type === 'gift' && msg.character_id === me) {
     toast(giftText(msg));
+    giftFeedback(msg.effect);
   } else if (msg.type === 'gift' && msg.target_id === me) {
     toast(`${msg.name} te soigne : +${msg.healed} PV`);
   } else if (msg.type === 'roll_refused') {
     if (rollCard?.free) closeRollCard();
     toast(msg.reason);
   }
+}
+
+// Retour sur le téléphone quand on utilise un don : une vibration et un éclair de la couleur de
+// l'effet (orange pour le feu...). La vibration ne marche pas sur iPhone.
+function giftFeedback(effect) {
+  try { navigator.vibrate?.([60, 40, 120]); } catch { /* pas de vibreur */ }
+  const flash = el('div', 'gift-flash', document.body);
+  flash.style.setProperty('--c', EFFECTS[effect]?.color ?? '#e0b44c');
+  setTimeout(() => flash.remove(), 800);
 }
 
 function choose(id) {

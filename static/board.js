@@ -628,6 +628,16 @@ export class Board {
     this.anim = requestAnimationFrame(step);
   }
 
+  // Position à l'écran (pixels de la fenêtre) du centre du token d'un perso, et son rayon, ou null
+  // s'il n'est pas sur la carte affichée. Sert aux effets des dons sur la TV.
+  screenPos(characterId) {
+    const t = Object.values(this.tokens).find(t => t.character_id === characterId && !t.hidden);
+    if (!t || !this.grid || !this.size) return null;
+    const r = this.rect();
+    const half = t.size * this.grid.size / 2;
+    return { x: r.left + this.tx + (t.x + half) * this.scale, y: r.top + this.ty + (t.y + half) * this.scale, r: half * this.scale };
+  }
+
   // Zone de l'image visible à l'écran.
   visibleBox() {
     const r = this.rect();

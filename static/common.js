@@ -168,13 +168,26 @@ export function giftCost(gift, posture, amount = null) {
 export const giftMaxAmount = (gift, character) =>
   gift.cout_psy === 'X' ? character.psy + (character.posture === 'focus' ? 1 : 0) : 99;
 
+// Effets visuels des dons (le serveur choisit celui de chaque don, voir EFFECTS dans server.py).
+export const EFFECTS = {
+  feu: { icon: '🔥', color: '#ff7a1a' },
+  vent: { icon: '💨', color: '#bfe9ff' },
+  fumee: { icon: '🌫️', color: '#9a9aa6' },
+  terre: { icon: '🪨', color: '#c09060' },
+  soin: { icon: '💚', color: '#5dff8a' },
+  foudre: { icon: '⚡', color: '#ffe94d' },
+  glace: { icon: '❄️', color: '#9fe3ff' },
+  magie: { icon: '✨', color: '#c792ff' },
+};
+
 // Le joueur doit-il choisir combien dépenser (coût ou soin « X ») ?
 export const giftNeedsAmount = gift => [gift.cout_psy, gift.cout_pv, gift.soin].includes('X');
 
 // Annonce d'un don utilisé : « Injections de vitalité (X = 3) : −3 psy · Durgar +3 PV ».
+// (`cost` vient du serveur déjà rédigé : « −2 psy (Focus) · −4 PV », « gratuit (Focus) ».)
 export function giftText(g) {
   const name = `${g.gift}${g.amount != null ? ` (X = ${g.amount})` : ''}`;
-  const effects = [g.cost ? `−${g.cost.replace(' · ', ' · −')}` : '', g.target_name ? `${g.target_name} +${g.healed} PV` : ''];
+  const effects = [g.cost, g.target_name ? `${g.target_name} +${g.healed} PV` : ''];
   return [name, effects.filter(Boolean).join(' · ')].filter(Boolean).join(' : ');
 }
 

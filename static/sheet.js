@@ -2,7 +2,7 @@
 // barres de PV et de psy, fiche du perso (venue de son JSON) et inventaire (où arrive aussi
 // l'équipement de sa fiche).
 
-import { el, giftCost, giftCostText, giftMaxAmount, giftNeedsAmount, SCORES, uid } from './common.js';
+import { EFFECTS, el, giftCost, giftCostText, giftMaxAmount, giftNeedsAmount, SCORES, uid } from './common.js';
 
 export const STATS = [['hp', 'PV'], ['psy', 'Psy']];
 
@@ -183,7 +183,7 @@ export function renderProfile(parent, character, send, { party = [] } = {}) {
     const list = el('ul', 'profile-list gifts', parent);
     p.dons.forEach((gift, index) => {
       const li = el('li', gift.passif ? 'passive' : '', list);
-      el('b', '', li).textContent = gift.nom;
+      el('b', '', li).textContent = gift.passif || !EFFECTS[gift.effet] ? gift.nom : `${EFFECTS[gift.effet].icon} ${gift.nom}`;
       el('span', 'tag', li).textContent = giftCostText(gift, character.posture);
       if (gift.description) el('p', '', li).textContent = gift.description;
       if (gift.passif) return;
