@@ -1,7 +1,8 @@
 // Fiche de perso, commune au téléphone du joueur et à l'écran MJ :
-// barres de PV et de psy, et inventaire.
+// barres de PV et de psy, fiche du perso (venue de son JSON) et inventaire (où arrive aussi
+// l'équipement de sa fiche).
 
-import { el, uid } from './common.js';
+import { el, giftCost, giftCostText, giftMaxAmount, giftNeedsAmount, SCORES, uid } from './common.js';
 
 export const STATS = [['hp', 'PV'], ['psy', 'Psy']];
 
@@ -110,6 +111,7 @@ export function renderInventory(parent, character, send) {
 
     const remove = el('button', 'danger', li);
     remove.textContent = '×';
+    if (item.description) el('small', 'item-desc', li).textContent = item.description; // objet venu de sa fiche
     remove.title = 'Retirer de l\'inventaire';
     remove.onclick = () => {
       if (confirm(`Retirer « ${item.name} » de l'inventaire ?`)) send('item_remove', { item: item.id });
@@ -141,4 +143,155 @@ function inventoryForm(parent) {
     name.focus();
   };
   return form;
+}
+
+const openStories = new Set(); // persos dont l'histoire est dépliée
+
+/**
+ * Fiche du perso, telle que sa fiche JSON la décrit : stats, compétences, dons (avec un bouton
+ * Utiliser qui retire leur coût des barres), langues, histoire. Son équipement est dans l'inventaire.
+ *   send(type, data)   comme pour renderStats
+ *   party              tous les persos : ceux qu'un don de soin peut soigner
+ */
+export function renderProfile(parent, character, send, { party = [] } = {}) {
+  parent.replaceChildren();
+  const p = character.profile;
+  if (!p) return;
+  const id = [p.race, p.niveau != null ? `Niveau ${p.niveau}` : ''].filter(Boolean).join(' · ');
+  if (id) el('p', 'profile-id', parent).textContent = id;
+
+  const scores = el('div', 'profile-scores', parent);
+  for (const [key, label] of SCORES) {
+    const box = el('div', '', scores);
+    el('span', '', box).textContent = label;
+    el('b', '', box).textContent = p[key] != null ? `${p[key]} %` : '—';
+  }
+
+  if (p.competences.length) {
+    el('h2', '', parent).textContent = 'Compétences';
+    const list = el('ul', 'profile-list', parent);
+    for (const s of p.competences) {
+      const li = el('li', '', list);
+      el('b', '', li).textContent = s.nom;
+      el('span', 'tag', li).textContent = `${s.bonus < 0 ? '−' : '+'}${Math.abs(s.bonus)} %`;
+      if (s.description) el('p', '', li).textContent = s.description;
+    }
+  }
+
+  if (p.dons.length) {
+    el('h2', '', parent).textContent = 'Dons';
+    const list = el('ul', 'profile-list gifts', parent);
+    p.dons.forEach((gift, index) => {
+      const li = el('li', gift.passif ? 'passive' : '', list);
+      el('b', '', li).textContent = gift.nom;
+      el('span', 'tag', li).textContent = giftCostText(gift, character.posture);
+      if (gift.description) el('p', '', li).textContent = gift.description;
+      if (gift.passif) return;
+      const use = el('button', 'use', li);
+      use.type = 'button';
+      use.textContent = 'Utiliser';
+      const { psy } = giftCost(gift, character.posture, 1);
+      use.disabled = psy > character.psy;
+      if (use.disabled) use.title = 'Pas assez de psy';
+      // Don à X ou de soin : il y a un choix à faire (combien, qui soigner). Sinon, tout de suite.
+      use.onclick = () => giftNeedsAmount(gift) || gift.soin
+        ? giftPicker(gift, index, character, party, send)
+        : send('gift', { gift: index, name: gift.nom });
+    });
+  }
+
+  const facts = [['Langues', p.langues.join(', ')], ['Thèmes', p.themes], ['Style', p.style]].filter(([, v]) => v);
+  if (facts.length) {
+    const dl = el('dl', 'profile-facts', parent);
+    for (const [label, value] of facts) {
+      el('dt', '', dl).textContent = label;
+      el('dd', '', dl).textContent = value;
+    }
+  }
+  if (p.histoire) {
+    const story = el('details', 'profile-story', parent);
+    story.open = openStories.has(character.id); // reste ouverte quand la fiche est redessinée
+    story.ontoggle = () => { if (story.open) openStories.add(character.id); else openStories.delete(character.id); };
+    el('summary', '', story).textContent = 'Histoire et personnalité';
+    el('p', '', story).textContent = p.histoire;
+  }
+}
+
+// Choix avant d'utiliser un don : X (de 1 à la psy disponible si le coût en psy est X, une de plus
+// en Focus) et, pour un
+// don de soin, qui soigner. La description et le coût se mettent à jour avec X.
+function giftPicker(gift, index, character, party, send) {
+  document.querySelector('.gift-picker')?.remove();
+  const variable = giftNeedsAmount(gift);
+  const max = giftMaxAmount(gift, character);
+  let amount = Math.min(1, max);
+  let target = gift.soin ? character.id : null;
+
+  const overlay = el('div', 'gift-picker', document.body);
+  const card = el('div', 'card', overlay);
+  el('h2', '', card).textContent = gift.nom;
+  const desc = el('p', 'gift-desc', card);
+
+  let value, minus, plus;
+  if (variable) {
+    const stepper = el('div', 'gift-stepper', card);
+    minus = el('button', '', stepper);
+    minus.type = 'button';
+    minus.textContent = '−';
+    minus.onclick = () => { amount = Math.max(1, amount - 1); update(); };
+    value = el('div', 'gift-x', stepper);
+    plus = el('button', '', stepper);
+    plus.type = 'button';
+    plus.textContent = '+';
+    plus.onclick = () => { amount = Math.min(max, amount + 1); update(); };
+  }
+
+  let allies = null;
+  if (gift.soin) {
+    el('p', 'gift-label', card).textContent = 'Qui soigner ?';
+    allies = el('div', 'gift-allies', card);
+  }
+
+  const go = el('button', 'primary', card);
+  go.type = 'button';
+  const cancel = el('button', '', card);
+  cancel.type = 'button';
+  cancel.textContent = 'Annuler';
+  const close = () => overlay.remove();
+  cancel.onclick = close;
+  overlay.onclick = e => { if (e.target === overlay) close(); };
+  go.onclick = () => {
+    send('gift', { gift: index, name: gift.nom, amount: variable ? amount : null, target });
+    close();
+  };
+
+  function update() {
+    // Description avec X remplacé par le nombre choisi, en gras.
+    desc.replaceChildren();
+    (gift.description || '').split(/\bX\b/).forEach((part, i) => {
+      if (i) el('b', '', desc).textContent = variable ? amount : 'X';
+      desc.append(part);
+    });
+    if (variable) {
+      value.textContent = `X = ${amount}`;
+      minus.disabled = amount <= 1;
+      plus.disabled = amount >= max;
+    }
+    if (allies) {
+      allies.replaceChildren();
+      const heal = gift.soin === 'X' ? amount : gift.soin;
+      for (const c of party) {
+        const b = el('button', c.id === target ? 'on' : '', allies);
+        b.type = 'button';
+        b.textContent = c.id === character.id ? `${c.name} (moi)` : c.name;
+        if (c.hp_max) el('small', '', b).textContent = `${c.hp} / ${c.hp_max} PV → ${Math.min(c.hp_max, c.hp + heal)}`;
+        b.onclick = () => { target = c.id; update(); };
+      }
+    }
+    const { psy, hp } = giftCost(gift, character.posture, amount);
+    const cost = [psy ? `−${psy} psy` : '', hp ? `−${hp} PV` : ''].filter(Boolean).join(', ');
+    go.textContent = cost ? `Utiliser (${cost})` : 'Utiliser';
+    go.disabled = max < 1 || psy > character.psy || (gift.soin && !target);
+  }
+  update();
 }

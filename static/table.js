@@ -27,6 +27,9 @@ connect('table', msg => {
   } else if (msg.type === 'ping' && msg.map === view?.map?.name) {
     const who = msg.by === 'gm' ? 'MJ' : view.characters[msg.by]?.name ?? '';
     board.ping(msg.x, msg.y, playerColor(view.characters, msg.by), who);
+  } else if (msg.type === 'gift') {
+    giftQueue.push(msg);
+    playGifts();
   } else if (msg.type === 'roll' && !msg.secret) {
     // Les lancers libres ne s'empilent pas sans fin si les joueurs s'amusent à relancer.
     if (msg.free && rollQueue.filter(r => r.free).length >= 3) return;
@@ -147,6 +150,32 @@ async function showRoll(r) {
   box.classList.add('leaving');
   await sleep(500);
   box.hidden = true;
+}
+
+// Dons utilisés : un bandeau chacun, l'un après l'autre.
+const giftQueue = [];
+let showingGift = false;
+
+async function playGifts() {
+  if (showingGift) return;
+  showingGift = true;
+  const box = $('#gift');
+  while (giftQueue.length) {
+    const g = giftQueue.shift();
+    box.style.setProperty('--c', view ? playerColor(view.characters, g.character_id) : '#fff');
+    box.querySelector('.who').textContent = `${g.name} utilise`;
+    box.querySelector('h2').textContent = g.amount != null ? `${g.gift} (X = ${g.amount})` : g.gift;
+    box.querySelector('.cost').textContent = [g.cost ? `−${g.cost.replace(' · ', ' · −')}` : '',
+      g.target_name ? `${g.target_name} +${g.healed} PV` : ''].filter(Boolean).join(' · ');
+    box.querySelector('p').textContent = g.description;
+    box.classList.remove('leaving');
+    box.hidden = false;
+    await sleep(giftQueue.length ? 2500 : 4500);
+    box.classList.add('leaving');
+    await sleep(500);
+    box.hidden = true;
+  }
+  showingGift = false;
 }
 
 // Nom du lieu en grand, quelques secondes, à chaque changement de carte.

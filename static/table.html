@@ -126,6 +126,21 @@
     #title-card h1::after, #curtain h1::after { content: ''; display: block; width: 40%; height: 2px; margin: .35em auto 0; background: var(--accent); }
     #curtain { z-index: 40; animation: fade-in .6s both; }
     #curtain p { color: var(--muted); margin: .8em 0 0; font-size: 18px; }
+    /* Don utilisé par un perso : un bandeau en haut de l'écran (au-dessus des persos), quelques secondes */
+    #gift {
+      position: fixed; left: 50%; top: 16vh; z-index: 25; transform: translateX(-50%);
+      width: min(90vw, 900px); padding: 18px 28px; text-align: center; pointer-events: none;
+      background: #15161af0; border: 3px solid var(--c); border-radius: 20px;
+      box-shadow: 0 0 40px color-mix(in srgb, var(--c) 45%, transparent), 0 10px 40px #000a;
+      animation: gift-in .5s cubic-bezier(.3, 1.5, .5, 1) both;
+    }
+    #gift.leaving { animation: gift-out .5s ease-in both; }
+    #gift .who { font-size: clamp(16px, 1.8vw, 26px); color: var(--c); font-weight: 700; }
+    #gift h2 { margin: .1em 0; font-size: clamp(28px, 4vw, 60px); color: #ece6d6; letter-spacing: .02em; }
+    #gift .cost { font-size: clamp(16px, 1.8vw, 26px); font-weight: 700; color: var(--accent); }
+    #gift p { margin: .4em 0 0; font-size: clamp(15px, 1.6vw, 24px); color: #d9d2c0; }
+    @keyframes gift-in { from { opacity: 0; transform: translate(-50%, 40px) scale(.9); } }
+    @keyframes gift-out { to { opacity: 0; transform: translate(-50%, 20px); } }
     /* Jets en attente, en haut de l'écran */
     #roll-pending { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
     #roll-pending div { background: #15161ae6; border: 2px solid var(--c); border-radius: 999px; padding: 6px 18px; font-size: 18px; box-shadow: 0 4px 16px #0008; white-space: nowrap; }
@@ -187,6 +202,7 @@
     <div class="result"><div class="value"></div><div class="outcome"></div><div class="posture-line"></div></div>
   </section>
 
+  <section id="gift" hidden><div class="who"></div><h2></h2><div class="cost"></div><p></p></section>
   <figure id="show" hidden><img alt=""><figcaption></figcaption></figure>
   <div id="title-card" hidden><h1></h1></div>
   <div id="curtain" hidden><div><h1></h1><p>La partie reprend dans un instant...</p></div></div>

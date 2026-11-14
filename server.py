@@ -31,7 +31,10 @@ MAPS_DIR = ROOT / "maps"
 PORTRAITS_DIR = ROOT / "portraits"
 NPC_PORTRAITS_DIR = PORTRAITS_DIR / "pnj"  # portraits des PNJ et monstres, à part de ceux des persos
 IMAGES_DIR = ROOT / "images"  # illustrations à montrer sur la TV (lettres, objets, lieux...)
-SHEETS_DIR = ROOT / "fiches"  # fiches de perso en PDF, que chaque joueur ouvre depuis son téléphone
+PLAYERS_DIR = ROOT / "joueurs"  # fiches des persos joueurs : <nom>.json et <nom>.pdf, reliés par leur nom
+PROFILES_DIR = PLAYERS_DIR / "json"  # fiches en JSON, qui remplissent la fiche du perso dans l'appli
+SHEETS_DIR = PLAYERS_DIR / "fiches"  # fiches en PDF, que chaque joueur ouvre depuis son téléphone
+LEGACY_SHEETS_DIR = ROOT / "fiches"  # ancien dossier des PDF, déplacé dans joueurs/fiches/ au démarrage
 DATA_DIR = ROOT / "data"
 SAVES_DIR = DATA_DIR / "saves"  # une partie = un fichier <id>.json
 TRASH_DIR = DATA_DIR / "corbeille"  # les parties supprimées atterrissent ici
@@ -43,12 +46,15 @@ TOKEN_SIZES = (0.25, 0.5, 1, 2, 3)  # en cases : minuscule, normal, grand, énor
 DEFAULT_TOKEN_SIZE = 0.5
 CRIT_SUCCESS = 5  # d100 : de 1 à 5, réussite critique (quel que soit le %)
 CRIT_FAIL = 96  # de 96 à 100, échec critique (quel que soit le %)
-# Postures : focus (+5 % aux jets, sorts à 1 psy de moins), offensive (réussite critique de 1 à 10,
+# Postures : focus (+5 % aux jets, dons à 1 psy de moins), offensive (réussite critique de 1 à 10,
 # dégâts complets), défensive (peut riposter). L'appli applique elle-même les effets sur les dés.
 POSTURES = ("focus", "offensive", "defensive")
 FOCUS_BONUS = 5
 OFFENSIVE_CRIT = 10
 DICE = (4, 6, 8, 10, 12, 20, 100)  # dés possibles (le d100 sert aux jets de %)
+FOCUS_GIFT_DISCOUNT = 1  # en posture Focus, un don qui coûte de la psy en coûte 1 de moins (X psy : X - 1)
+SCORES = ("physique", "social", "mental")  # les trois stats d'une fiche, en %
+PROFILE_LIMIT = 60  # compétences, dons, objets ou langues par fiche
 ADVANTAGE_BONUS = 10  # avantage : +10 % sur un jet (au choix du joueur) ; désavantage : -10 % (au choix du MJ)
 FREE_ROLL_INTERVAL = 5.0  # secondes minimum entre deux lancers libres d'un même joueur
 RECENT_ROLLS = 15  # derniers jets gardés pour l'écran MJ (en mémoire seulement)
@@ -171,8 +177,13 @@ def new_character(cid, name, portrait):
         "id": cid, "name": name, "portrait": portrait,
         "hp": 0, "hp_max": 0, "psy": 0, "psy_max": 0,
         "vision": VISION_DEFAULT,  # rayon en cases, 0 = jusqu'aux murs
-        "inventory": [],  # [{"id", "name", "qty"}]
-        "sheet": None,  # fiche PDF du dossier fiches/
+        "inventory": [],  # [{"id", "name", "qty", "description"}] (description : objets venus de sa fiche)
+        "sheet": None,  # nom de sa fiche dans joueurs/ : joueurs/json/<sheet>.json et joueurs/fiches/<sheet>.pdf
+        "sheet_pdf": None,  # nom du PDF de sa fiche, s'il existe (tenu à jour avec les fichiers)
+        "profile": None,  # contenu de sa fiche JSON (voir parse_profile), tenu à jour avec le fichier
+        # Équipement de sa fiche déjà mis dans l'inventaire (noms sans accents) : un objet que le
+        # joueur a retiré ne revient pas quand le fichier change.
+        "sheet_items": {"sheet": None, "names": []},
         "posture": "focus",
         # Au plus un avantage (+10 %, le joueur choisit quand) et un désavantage (-10 %, le MJ choisit
         # quand), donnés par le MJ et perdus une fois utilisés.
@@ -229,6 +240,177 @@ def posture_name(value):
     if value not in POSTURES:
         raise ValueError(f"posture inconnue : {value!r}")
     return value
+
+
+def plain(value):
+    """Texte sans accents ni majuscules, pour comparer des noms : « Défensive » -> « defensive »."""
+    return unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode().lower().strip()
+
+
+# Fiche JSON d'un perso joueur (dossier joueurs/json/) : voir le README pour le format. Toute
+# valeur invalide lève ValueError avec un message lisible, affiché au MJ.
+
+def sheet_int(value, low, high, field):
+    """Nombre d'une fiche : 75, ou en texte « 75 % », « +15 % »."""
+    if isinstance(value, str):
+        match = re.fullmatch(r"\s*([+\-−]?)\s*(\d+)\s*%?\s*", value)
+        if not match:
+            raise ValueError(f"« {field} » : nombre attendu, pas {value!r}")
+        value = int(match[2]) * (-1 if match[1] in ("-", "−") else 1)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"« {field} » : nombre attendu, pas {value!r}")
+    return int(min(high, max(low, round(value))))
+
+
+def sheet_text(value, limit, field):
+    if value is None:
+        return ""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        value = str(value)
+    if not isinstance(value, str):
+        raise ValueError(f"« {field} » : texte attendu")
+    return value.strip()[:limit]
+
+
+def sheet_list(data, key, parse):
+    """Liste d'une fiche (absente = vide)."""
+    items = data.get(key)
+    if items is None:
+        return []
+    if not isinstance(items, list):
+        raise ValueError(f"« {key} » : liste [ ... ] attendue")
+    return [parse(item, f"{key} n°{i + 1}") for i, item in enumerate(items[:PROFILE_LIMIT])]
+
+
+def sheet_cost(value, field):
+    """Coût d'un don : un nombre, ou "X" quand le joueur choisit combien il dépense."""
+    if value is None:
+        return 0
+    if isinstance(value, str) and value.strip().upper() == "X":
+        return "X"
+    return sheet_int(value, 0, STAT_LIMIT, field)
+
+
+def parse_skill(item, field):
+    if not isinstance(item, dict):
+        raise ValueError(f"{field} : objet {{ \"nom\": ..., \"bonus\": ... }} attendu")
+    name = sheet_text(item.get("nom"), 100, f"{field} : nom")
+    if not name:
+        raise ValueError(f"{field} : nom manquant")
+    return {"nom": name, "bonus": sheet_int(item.get("bonus", 0), -100, 100, f"{field} : bonus"),
+            "description": sheet_text(item.get("description"), 500, f"{field} : description")}
+
+
+def parse_cost_text(value, field):
+    """Coût écrit comme sur les fiches : « 2 psy », « X psy », « 2 psy / 4 pv », « Passif ».
+    Renvoie (psy, PV, passif ?)."""
+    words = sheet_text(value, 60, field)
+    if plain(words) in ("", "passif"):
+        return None, None, plain(words) == "passif"
+    found = {kind.lower(): amount for amount, kind in re.findall(r"(\d+|[xX])\s*(psy|pv)\b", words, re.IGNORECASE)}
+    if not found:
+        raise ValueError(f"« {field} » : écris par exemple \"2 psy\", \"X psy\", \"2 psy / 4 pv\" ou \"Passif\", pas {words!r}")
+    return found.get("psy"), found.get("pv"), False
+
+
+def parse_heal(item, description, field):
+    """PV rendus par un don de soin : un nombre, "X" (autant que ce que le joueur dépense) ou 0.
+    Pris dans "soin" s'il y est, sinon dans la description (« Soigne X PV... », « soigne 2 pv »)."""
+    heal = item.get("soin")
+    if heal is None:
+        match = re.search(r"\bsoigne\s+(\d+|x)\s*pv\b", plain(description))
+        heal = match[1].upper() if match else 0
+    elif heal is True:
+        heal = "X"
+    elif heal is False:
+        heal = 0
+    return sheet_cost(heal, field)
+
+
+def parse_gift(item, field):
+    if not isinstance(item, dict):
+        raise ValueError(f"{field} : objet {{ \"nom\": ..., ... }} attendu")
+    name = sheet_text(item.get("nom"), 100, f"{field} : nom")
+    if not name:
+        raise ValueError(f"{field} : nom manquant")
+    description = sheet_text(item.get("description"), 1000, f"{field} : description")
+    # Coût : "cout_psy" et "cout_pv", ou "cout" en texte comme sur la fiche (les premiers l'emportent).
+    psy, hp, passive = parse_cost_text(item["cout"], f"{field} : cout") if item.get("cout") is not None else (None, None, False)
+    return {"nom": name, "description": description,
+            "cout_psy": sheet_cost(item.get("cout_psy", psy), f"{field} : cout_psy"),
+            "cout_pv": sheet_cost(item.get("cout_pv", hp), f"{field} : cout_pv"),
+            "soin": parse_heal(item, description, f"{field} : soin"),
+            "passif": bool(item.get("passif", passive))}
+
+
+def gift_amount(gift, amount):
+    """X choisi par le joueur, s'il en faut un (coût ou soin « X »), sinon None."""
+    if "X" not in (gift["cout_psy"], gift["cout_pv"], gift["soin"]):
+        return None
+    if amount is None:
+        raise ValueError("combien dépenser pour ce don ?")
+    return count(amount, 1, STAT_LIMIT)
+
+
+def parse_gear(item, field):
+    if isinstance(item, str):
+        item = {"nom": item}
+    if not isinstance(item, dict):
+        raise ValueError(f"{field} : objet {{ \"nom\": ..., \"description\": ... }} attendu")
+    name = sheet_text(item.get("nom"), 100, f"{field} : nom")
+    if not name:
+        raise ValueError(f"{field} : nom manquant")
+    return {"nom": name, "description": sheet_text(item.get("description"), 500, f"{field} : description")}
+
+
+def parse_profile(data):
+    """Fiche JSON -> fiche du perso telle que l'appli la garde (champs manquants : vides)."""
+    if not isinstance(data, dict):
+        raise ValueError("le fichier doit contenir un objet { ... }")
+    def score(key, high):
+        value = data.get(key)
+        return None if value is None or value == "" else sheet_int(value, 0, high, key)
+    posture = data.get("posture")
+    if posture is not None and posture != "":
+        posture = plain(sheet_text(posture, 20, "posture"))
+        if posture not in POSTURES:
+            raise ValueError(f"« posture » : focus, offensive ou defensive, pas {data['posture']!r}")
+    languages = data.get("langues")
+    if isinstance(languages, str):
+        languages = [part for part in languages.split(",")]
+    return {
+        "nom": sheet_text(data.get("nom"), 60, "nom"),
+        "race": sheet_text(data.get("race"), 120, "race"),
+        "portrait": sheet_text(data.get("portrait"), 200, "portrait") or None,
+        "niveau": score("niveau", 99),
+        "vie": score("vie", STAT_LIMIT),
+        "psy": score("psy", STAT_LIMIT),
+        **{key: score(key, 100) for key in SCORES},
+        "posture": posture or None,
+        "themes": sheet_text(data.get("themes"), 200, "themes"),
+        "style": sheet_text(data.get("style"), 200, "style"),
+        "histoire": sheet_text(data.get("histoire"), 4000, "histoire"),
+        "langues": [t for t in sheet_list({"langues": languages}, "langues", lambda v, f: sheet_text(v, 60, f)) if t],
+        "competences": sheet_list(data, "competences", parse_skill),
+        "dons": sheet_list(data, "dons", parse_gift),
+        "equipement": sheet_list(data, "equipement", parse_gear),
+    }
+
+
+def gift_cost(gift, posture, amount=None):
+    """(psy, PV) dépensés pour utiliser un don. « X » : `amount` (voir gift_amount). En posture
+    Focus, un don qui coûte de la psy en coûte FOCUS_GIFT_DISCOUNT de moins (1 psy : gratuit ;
+    X psy : X - 1). Même calcul que giftCost dans static/common.js."""
+    def resolve(cost):
+        if cost != "X":
+            return cost
+        if amount is None:
+            raise ValueError("combien dépenser pour ce don ?")
+        return count(amount, 1, STAT_LIMIT)
+    psy, hp = resolve(gift["cout_psy"]), resolve(gift["cout_pv"])
+    if posture == "focus" and psy > 0:
+        psy = max(0, psy - FOCUS_GIFT_DISCOUNT)
+    return psy, hp
 
 
 def die_sides(value):
@@ -435,7 +617,10 @@ class Game:
         self.state = None  # état de la partie ouverte, None tant que le MJ n'en a pas choisi
         self.save_id = None
         self.saves = {}  # id -> {"id", "name", "updated"} pour toutes les parties sauvegardées
+        # sheets : [{"id", "name", "pdf", "json", "error"}] une entrée par fiche de joueurs/ (JSON et/ou PDF)
         self.files = {"maps": [], "portraits": [], "npc_portraits": [], "images": [], "sheets": []}
+        self.profiles = {}  # nom de fiche -> fiche JSON lue (la dernière valide, si le fichier a une erreur)
+        self._profile_cache = {}  # fichier JSON -> ((date, taille), fiche, erreur), pour ne relire que ce qui change
         self.clients = {}  # websocket -> {"role": "gm" | "table" | "player", "character_id": ...}
         self._save_timer = None
         self._fog_areas = {}  # carte -> FogArea, recalculé quand le MJ modifie quelque chose
@@ -510,6 +695,8 @@ class Game:
         for cid, c in state["characters"].items():
             for key, default in new_character(cid, "", None).items():
                 c.setdefault(key, default)
+            if c["sheet"] and c["sheet"].lower().endswith(".pdf"):
+                c["sheet"] = c["sheet"][:-4]  # ancienne fiche : le nom du PDF, maintenant celui de la fiche
         for nid, n in state["npcs"].items():
             for key, default in new_npc(nid, "", None, False).items():
                 n.setdefault(key, default)
@@ -518,6 +705,7 @@ class Game:
         self.recent_rolls = []
         self.invalidate()
         self.add_new_maps()
+        self.sync_sheets()  # les fiches ont pu changer depuis la dernière fois
         log.info("Partie ouverte : %s", self.saves[sid]["name"])
 
     def schedule_save(self):
@@ -540,12 +728,106 @@ class Game:
             "portraits": list_images(PORTRAITS_DIR),
             "npc_portraits": [f"pnj/{name}" for name in list_images(NPC_PORTRAITS_DIR)],
             "images": list_images(IMAGES_DIR),
-            "sheets": list_images(SHEETS_DIR, SHEET_EXTS),
         }
-        changed = files != self.files
-        self.files = files
+        pdfs = {Path(name).stem: name for name in list_images(SHEETS_DIR, SHEET_EXTS)}
+        read = self.read_profiles()
+        files["sheets"] = [
+            {"id": sid, "name": (read[sid][0] or {}).get("nom") or sid if sid in read else sid,
+             "pdf": pdfs.get(sid), "json": sid in read, "error": read[sid][1] if sid in read else None}
+            for sid in sorted(set(pdfs) | set(read), key=str.lower)
+        ]
+        profiles = {sid: profile for sid, (profile, _) in read.items() if profile is not None}
+        changed = files != self.files or profiles != self.profiles
+        self.files, self.profiles = files, profiles
         self.add_new_maps()
+        if changed and self.sync_sheets():
+            self.schedule_save()
         return changed
+
+    def read_profiles(self):
+        """Fiches JSON de joueurs/json/ : nom -> (fiche, erreur). Seuls les fichiers modifiés sont relus.
+        Un fichier en cours d'écriture ou avec une erreur garde sa dernière version valide."""
+        found, cache = {}, {}
+        if PROFILES_DIR.is_dir():
+            for path in PROFILES_DIR.iterdir():
+                if not path.is_file() or path.suffix.lower() != ".json":
+                    continue
+                try:
+                    st = path.stat()
+                except OSError:
+                    continue
+                key = (st.st_mtime_ns, st.st_size)
+                cached = self._profile_cache.get(path.name)
+                if cached is None or cached[0] != key:
+                    previous = cached[1] if cached else None
+                    try:
+                        cached = (key, parse_profile(json.loads(path.read_text(encoding="utf-8"))), None)
+                    except json.JSONDecodeError as e:
+                        cached = (key, previous, f"JSON invalide, ligne {e.lineno} colonne {e.colno} : {e.msg}")
+                    except (OSError, UnicodeDecodeError, ValueError) as e:
+                        cached = (key, previous, str(e))
+                    if cached[2]:
+                        log.warning("Fiche %s : %s", path.name, cached[2])
+                cache[path.name] = cached
+                found[path.stem] = cached[1:]
+        self._profile_cache = cache
+        return found
+
+    def apply_sheet(self, character, first=False):
+        """Recopie sa fiche JSON dans la fiche du perso : nom, portrait, max des barres (les PV et la
+        psy actuels sont gardés, ramenés sous le nouveau max), et sa posture de base si `first` (fiche
+        qu'on vient de lui donner). Renvoie True si quelque chose a changé."""
+        sid = character["sheet"]
+        info = next((s for s in self.files["sheets"] if s["id"] == sid), None) if sid else None
+        pdf = info["pdf"] if info else None
+        profile = self.profiles.get(sid) if sid else None
+        changed = first or profile != character["profile"] or pdf != character["sheet_pdf"]
+        if changed:
+            character["sheet_pdf"], character["profile"] = pdf, profile
+            if profile:
+                if profile["nom"]:
+                    character["name"] = profile["nom"]
+                if profile["portrait"] and profile["portrait"] in self.files["portraits"]:
+                    character["portrait"] = profile["portrait"]
+                for key, stat in (("vie", "hp_max"), ("psy", "psy_max")):
+                    if profile[key] is not None and profile[key] != character[stat]:
+                        set_max(character, stat, profile[key])
+                if first and profile["posture"]:
+                    character["posture"] = profile["posture"]
+        if profile and self.add_sheet_items(character, profile):
+            changed = True
+        return changed
+
+    @staticmethod
+    def add_sheet_items(character, profile):
+        """Met l'équipement de sa fiche dans l'inventaire (quantité 1), sauf ce qui y a déjà été mis
+        une fois (même retiré depuis) ou qui y est déjà sous le même nom. Renvoie True si l'inventaire
+        ou la liste de ce qui a été mis a changé."""
+        record = character["sheet_items"]
+        changed = False
+        if record["sheet"] != character["sheet"]:
+            record = character["sheet_items"] = {"sheet": character["sheet"], "names": []}
+            changed = True
+        inventory = character["inventory"]
+        have = {plain(item["name"]) for item in inventory}
+        for gear in profile["equipement"]:
+            key = plain(gear["nom"])
+            if key in record["names"]:
+                continue
+            if key not in have:
+                if len(inventory) >= INVENTORY_LIMIT:
+                    break  # inventaire plein : réessayé au prochain changement de la fiche
+                inventory.append({"id": secrets.token_hex(6), "name": gear["nom"], "qty": 1,
+                                  "description": gear["description"]})
+            record["names"].append(key)
+            changed = True
+        return changed
+
+    def sync_sheets(self):
+        """Met à jour les persos dont la fiche a changé. Renvoie True si l'un d'eux a changé."""
+        if self.state is None:
+            return False
+        return any([self.apply_sheet(c) for c in self.state["characters"].values()])
 
     def add_new_maps(self):
         if self.state is not None:
@@ -577,7 +859,7 @@ class Game:
             "type": "state",
             "game": self.saves[self.save_id]["name"] if self.save_id else None,
             "characters": {
-                cid: c if cid == own else {k: v for k, v in c.items() if k != "inventory"}
+                cid: c if cid == own else {k: v for k, v in c.items() if k not in ("inventory", "profile", "sheet_items")}
                 for cid, c in state["characters"].items()
             },
             "show_qr": state["show_qr"],
@@ -588,7 +870,9 @@ class Game:
             "rolls": [
                 {"id": r["id"], "character_id": r["character_id"], "label": r["label"],
                  "target": r["target"] if r["show_target"] else None,
-                 "die": r.get("die", 100), "disadvantage": r.get("disadvantage", False)}
+                 "die": r.get("die", 100), "disadvantage": r.get("disadvantage", False),
+                 # Calcul du % (stat + compétence + modificateur), seulement si le % est visible.
+                 "detail": r.get("detail") if r["show_target"] else None}
                 for r in sorted(state["rolls"].values(), key=lambda r: r["created"])
             ],
             "player_url": self.player_url,
@@ -699,8 +983,11 @@ class Game:
             cid = msg["character"]
             character = self.state["characters"][cid]
             if client["role"] == "gm" or (client["role"] == "player" and client["character_id"] == cid):
-                getattr(self, f"sheet_{kind}")(character, msg)
+                event = getattr(self, f"sheet_{kind}")(character, msg)
                 self.schedule_save()
+                if event:  # à annoncer à tous les écrans (don utilisé...)
+                    payload = json.dumps(event, ensure_ascii=False)
+                    await asyncio.gather(*(self.send(other, payload) for other in list(self.clients)))
                 await self.broadcast_state()
         elif client["role"] == "gm" and isinstance(kind, str) and hasattr(self, f"op_{kind}"):
             getattr(self, f"op_{kind}")(msg)
@@ -1006,6 +1293,43 @@ class Game:
     def sheet_posture(self, character, msg):
         character["posture"] = posture_name(msg["posture"])
 
+    def sheet_gift(self, character, msg):
+        """Le joueur (ou le MJ) utilise un don de sa fiche : son coût est retiré de ses barres, et
+        tous les écrans l'annoncent. Il faut assez de psy ; les PV, eux, peuvent tomber à 0."""
+        gifts = (character["profile"] or {}).get("dons", [])
+        index = msg["gift"]
+        if not isinstance(index, int) or not 0 <= index < len(gifts) or gifts[index]["nom"] != msg.get("name"):
+            raise ValueError("don inconnu (la fiche a peut-être changé)")
+        gift = gifts[index]
+        if gift["passif"]:
+            raise ValueError("un don passif ne s'utilise pas")
+        amount = gift_amount(gift, msg.get("amount"))
+        psy, hp = gift_cost(gift, character["posture"], amount)
+        if psy > character["psy"]:
+            raise ValueError("pas assez de psy")
+        target = None
+        if gift["soin"]:
+            # Don de soin : le joueur choisit qui il soigne (lui-même ou un autre perso).
+            target = self.state["characters"].get(msg.get("target"))
+            if target is None:
+                raise ValueError("choisis qui soigner")
+        character["psy"] -= psy
+        character["hp"] = max(0, character["hp"] - hp)
+        healed = 0
+        if target:
+            before = target["hp"]
+            target["hp"] = min(target["hp_max"], target["hp"] + (amount if gift["soin"] == "X" else gift["soin"]))
+            healed = target["hp"] - before
+        # Coût annoncé : « 2 psy (Focus) » quand la posture l'a réduit, même à 0.
+        focus = character["posture"] == "focus" and gift["cout_psy"] != 0
+        cost = " · ".join(part for part in (f"{psy} psy{' (Focus)' if focus else ''}" if psy or focus else "",
+                                            f"{hp} PV" if hp else "") if part)
+        description = re.sub(r"\bX\b", str(amount), gift["description"]) if amount is not None else gift["description"]
+        return {"type": "gift", "character_id": character["id"], "name": character["name"],
+                "gift": gift["nom"], "description": description, "cost": cost, "amount": amount,
+                "target_id": target["id"] if target else None, "target_name": target["name"] if target else None,
+                "healed": healed}
+
     def sheet_item_add(self, character, msg):
         item = msg["item"]
         if len(character["inventory"]) >= INVENTORY_LIMIT:
@@ -1258,12 +1582,24 @@ class Game:
     def op_note_remove(self, msg):
         self.map_state(msg["map"])["notes"].pop(msg["id"], None)
 
+    def sheet_id(self, value):
+        if value is not None and not any(s["id"] == value for s in self.files["sheets"]):
+            raise ValueError(f"fiche inconnue : {value!r}")
+        return value
+
     def op_char_add(self, msg):
+        """Nouveau perso, éventuellement depuis une fiche de joueurs/ (son nom et ses barres en viennent)."""
         c = msg["character"]
         cid = ident(c["id"])
         portrait = c.get("portrait")
-        self.state["characters"][cid] = new_character(
-            cid, text(c["name"], 60), None if portrait is None else text(portrait, 200))
+        sheet = self.sheet_id(c.get("sheet"))
+        name = text(c.get("name", ""), 60).strip() or (sheet or "")
+        if not name:
+            raise ValueError("perso sans nom")
+        character = new_character(cid, name, None if portrait is None else text(portrait, 200))
+        character["sheet"] = sheet
+        self.apply_sheet(character, first=True)
+        self.state["characters"][cid] = character
 
     def op_char_update(self, msg):
         character = self.state["characters"][msg["id"]]
@@ -1277,9 +1613,8 @@ class Game:
             elif key in ("advantage", "disadvantage"):
                 character[key] = bool(value)
             elif key == "sheet":
-                if value is not None and value not in self.files["sheets"]:
-                    raise ValueError(f"fiche inconnue : {value!r}")
-                character["sheet"] = value
+                character["sheet"] = self.sheet_id(value)
+                self.apply_sheet(character, first=True)
             elif key in ("hp_max", "psy_max"):
                 set_max(character, key, value)
 
@@ -1298,18 +1633,39 @@ class Game:
         label = text(msg.get("label", ""), 80).strip()
         die = die_sides(msg.get("die", 100))
         # Jet de % : réussite si on fait le % ou moins. Autre dé : juste le nombre, sans %.
-        target = count(msg["target"], 0, 100) if die == 100 else None
+        target = count(msg.get("target", 0), 0, 100) if die == 100 else None
         show = bool(msg.get("show_target", True)) or die != 100
         # Désavantage : appliqué seulement aux persos qui en ont un (il sera perdu au lancer).
         disadvantage = bool(msg.get("disadvantage")) and die == 100
         cids = [cid for cid in msg["characters"] if cid in self.state["characters"]]
+        # Jet sur une stat de la fiche : le % de chaque perso est calculé depuis sa fiche JSON
+        # (ceux qui n'ont pas cette stat sont laissés de côté).
+        stat = msg.get("stat") if die == 100 else None
+        details = {}
+        if stat is not None:
+            if stat not in SCORES:
+                raise ValueError(f"stat inconnue : {stat!r}")
+            skill = text(msg.get("skill") or "", 100).strip()
+            modifier = count(msg.get("modifier", 0), -100, 100)
+            for cid in cids:
+                profile = self.state["characters"][cid]["profile"] or {}
+                if profile.get(stat) is None:
+                    continue
+                found = next((s for s in profile["competences"] if plain(s["nom"]) == plain(skill)), None) if skill else None
+                details[cid] = {"stat": stat, "value": profile[stat], "skill": found["nom"] if found else None,
+                                "bonus": found["bonus"] if found else 0, "modifier": modifier}
+            cids = list(details)
+            label = label or " · ".join(part for part in (stat.capitalize(), skill) if part)
         if not cids:
             raise ValueError("aucun perso pour ce jet")
         now = time.time()
         for i, cid in enumerate(cids):
             rid = secrets.token_hex(6)
+            detail = details.get(cid)
             self.state["rolls"][rid] = {
-                "id": rid, "character_id": cid, "label": label, "die": die, "target": target, "show_target": show,
+                "id": rid, "character_id": cid, "label": label, "die": die, "show_target": show,
+                "target": max(0, min(100, detail["value"] + detail["bonus"] + detail["modifier"])) if detail else target,
+                "detail": detail,
                 "disadvantage": disadvantage and self.state["characters"][cid]["disadvantage"],
                 "created": now + i / 1000,
             }
@@ -1369,6 +1725,22 @@ class Game:
                 for t in m["tokens"].values():
                     if t["npc_id"] == npc["id"]:
                         t["npc_id"] = None
+
+
+def move_legacy_sheets():
+    """Les PDF de l'ancien dossier fiches/ vont dans joueurs/fiches/ (sans rien écraser)."""
+    if not LEGACY_SHEETS_DIR.is_dir():
+        return
+    for path in LEGACY_SHEETS_DIR.iterdir():
+        target = SHEETS_DIR / path.name
+        if path.is_file() and path.name != ".gitkeep" and not target.exists():
+            os.replace(path, target)
+            log.info("Fiche déplacée : %s -> %s", path, target)
+    try:
+        (LEGACY_SHEETS_DIR / ".gitkeep").unlink(missing_ok=True)
+        LEGACY_SHEETS_DIR.rmdir()
+    except OSError:
+        log.warning("Le dossier %s n'est pas vide : regarde ce qui y reste.", LEGACY_SHEETS_DIR)
 
 
 def make_app(game):
@@ -1449,7 +1821,7 @@ def make_app(game):
     app.router.add_static("/maps", MAPS_DIR)
     app.router.add_static("/portraits", PORTRAITS_DIR)
     app.router.add_static("/images", IMAGES_DIR)
-    app.router.add_static("/fiches", SHEETS_DIR)
+    app.router.add_static("/joueurs/fiches", SHEETS_DIR)
     app.cleanup_ctx.append(background_tasks)
     app.on_shutdown.append(close_websockets)
     return app
@@ -1461,8 +1833,9 @@ def main():
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
-    for folder in (MAPS_DIR, PORTRAITS_DIR, NPC_PORTRAITS_DIR, IMAGES_DIR, SHEETS_DIR, DATA_DIR):
+    for folder in (MAPS_DIR, PORTRAITS_DIR, NPC_PORTRAITS_DIR, IMAGES_DIR, PLAYERS_DIR, PROFILES_DIR, SHEETS_DIR, DATA_DIR):
         folder.mkdir(exist_ok=True)
+    move_legacy_sheets()
 
     ip = lan_ip()
     player_url = f"http://{ip}:{args.port}/"
@@ -1479,7 +1852,7 @@ def main():
   Cartes    : {MAPS_DIR}
   Portraits : {PORTRAITS_DIR} (persos), {NPC_PORTRAITS_DIR} (PNJ et monstres)
   Images    : {IMAGES_DIR} (à montrer sur la TV)
-  Fiches    : {SHEETS_DIR} (PDF des persos)
+  Fiches    : {PROFILES_DIR} (JSON des persos), {SHEETS_DIR} (PDF)
   Ctrl+C pour arrêter (la partie est sauvegardée automatiquement dans {SAVES_DIR}).
 """, flush=True)
     web.run_app(make_app(game), host="0.0.0.0", port=args.port, print=None, access_log=None)

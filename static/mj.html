@@ -76,6 +76,14 @@
     .die-seg { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
     .die-seg button { padding: .35em 0; font-size: 12.5px; font-weight: 600; }
     .die-seg button.on { background: var(--accent); border-color: var(--accent); color: #1a1407; }
+    .base-seg { grid-template-columns: repeat(4, 1fr); }
+    #roll-stat-row { flex-wrap: wrap; }
+    #roll-skill { flex: 1 1 100%; min-width: 0; }
+    .roll-preview { list-style: none; margin: 0; padding: 6px 8px; border-radius: 8px; background: #0003; font-size: 12.5px; display: flex; flex-direction: column; gap: 2px; }
+    .roll-preview b { color: var(--c); }
+    .roll-preview .skip { color: var(--muted); text-decoration: line-through; }
+    #inspector .sheet-error { margin: 4px 0 0; padding: 6px 8px; border-radius: 8px; background: #c0392b33; border: 1px solid #c0392b; font-size: 12.5px; overflow-wrap: anywhere; }
+    #inspector .profile h2 { font-size: 13px; color: var(--muted); margin: 12px 0 6px; }
     #inspector .mod-checks { display: flex; flex-direction: column; gap: 4px; }
     .roll-who button { display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px; border-radius: 999px; font-size: 13.5px; }
     .roll-who button .thumb { width: 26px; height: 26px; }
@@ -347,7 +355,8 @@
           <details class="add">
             <summary>+ Nouveau perso</summary>
             <form id="char-form">
-              <input type="text" id="char-name" placeholder="Nom du personnage" required maxlength="60">
+              <select id="char-sheet" title="Fiches du dossier joueurs/ : le nom, les PV, la psy et le reste en viennent"></select>
+              <input type="text" id="char-name" placeholder="Nom du personnage" maxlength="60">
               <select id="char-portrait" title="Images du dossier portraits/"></select>
               <button class="primary">Ajouter le personnage</button>
             </form>
@@ -390,8 +399,15 @@
         <form class="body roll-form" id="roll-form">
           <input type="text" id="roll-label" maxlength="80" placeholder="Pour quoi ? (Crocheter la serrure...)">
           <div class="die-seg" id="roll-die" title="% : jet de réussite au d100. Les autres dés donnent juste un nombre (dégâts...)"></div>
+          <div class="die-seg base-seg" id="roll-base" title="Sur quoi porte le jet : un % que tu choisis, ou une stat de la fiche du perso"></div>
+          <div class="roll-row" id="roll-stat-row" hidden>
+            <select id="roll-skill" title="Compétence de la fiche : son bonus s'ajoute pour les persos qui l'ont"></select>
+            <label class="pct" title="Négatif pour un malus, positif pour un bonus">Malus / bonus
+              <input type="number" id="roll-mod" min="-100" max="100" step="5" value="0"> %</label>
+          </div>
+          <ul class="roll-preview" id="roll-preview" hidden></ul>
           <div class="roll-row" id="roll-pct-row">
-            <label class="pct" title="Le joueur réussit s'il fait ce nombre ou moins sur le d100">Réussite si ≤
+            <label class="pct" id="roll-target-label" title="Le joueur réussit s'il fait ce nombre ou moins sur le d100">Réussite si ≤
               <input type="number" id="roll-target" min="0" max="100" value="50" required> %</label>
             <label class="check" title="Décoché : ni le joueur ni la TV ne voient le %, seulement Réussite ou Échec"><input type="checkbox" id="roll-show" checked> % visible</label>
           </div>

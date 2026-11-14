@@ -202,7 +202,8 @@ input[type=text], input[type=number], select, textarea {
 .stat-max { width: 58px !important; flex: none; }
 
 .inventory { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.inventory li { display: flex; align-items: center; gap: 6px; }
+.inventory li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.inventory .item-desc { flex-basis: 100%; margin: -2px 0 4px; padding-left: .7em; font-size: 12.5px; color: var(--muted); }
 .inventory li.empty { color: var(--muted); }
 .inventory li.out .item-name { color: var(--muted); text-decoration: line-through; }
 .inventory .item-name { flex: 1; min-width: 0; }
@@ -406,3 +407,39 @@ input[type=text], input[type=number], select, textarea {
 .posture-seg button.on.offensive { background: #c8452f; }
 .posture-seg button.on.defensive { background: #3c78b8; }
 .posture-effect { font-size: 12.5px; color: var(--muted); text-align: center; }
+
+/* Fiche du perso venue de son JSON (téléphone et écran MJ) */
+.profile-id { margin: 0 0 8px; color: var(--muted); font-style: italic; }
+.profile-scores { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.profile-scores div { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: .45em .2em; border: 1px solid var(--line); border-radius: 10px; background: #0003; }
+.profile-scores span { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.profile-scores b { font-size: 20px; }
+.profile-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.profile-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: .5em .7em; border-radius: 10px; background: #0003; border: 1px solid var(--line); }
+.profile-list b { flex: 1; min-width: 0; }
+.profile-list .tag { font-size: 12.5px; font-weight: 700; color: var(--accent); white-space: nowrap; }
+.profile-list p { flex-basis: 100%; margin: 0; font-size: 13px; color: var(--muted); }
+.profile-list .use { flex-basis: 100%; margin-top: 4px; }
+.profile-list .passive .tag { color: var(--muted); }
+.profile-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 14px 0 0; font-size: 13.5px; }
+.profile-facts dt { color: var(--muted); }
+.profile-facts dd { margin: 0; }
+.profile-story { margin-top: 12px; font-size: 13.5px; }
+.profile-story summary { cursor: pointer; color: var(--muted); }
+.profile-story p { white-space: pre-line; line-height: 1.45; }
+
+/* Choix avant d'utiliser un don (X, qui soigner) */
+.gift-picker { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: #000c; backdrop-filter: blur(4px); }
+.gift-picker .card { width: 100%; max-width: 420px; max-height: 100%; overflow: auto; background: var(--panel); border: 2px solid var(--accent); border-radius: 18px; padding: 20px 18px; display: flex; flex-direction: column; gap: 12px; text-align: center; }
+.gift-picker h2 { margin: 0; font-size: 22px; }
+.gift-picker .gift-desc { margin: 0; color: var(--muted); line-height: 1.45; }
+.gift-picker .gift-desc b { color: var(--accent); font-size: 1.15em; }
+.gift-stepper { display: grid; grid-template-columns: 56px 1fr 56px; align-items: center; gap: 10px; }
+.gift-stepper button { font-size: 26px; font-weight: 700; padding: .2em 0; border-radius: 12px; }
+.gift-x { font-size: 30px; font-weight: 800; }
+.gift-picker .gift-label { margin: 0; font-size: 13px; color: var(--muted); text-align: left; }
+.gift-allies { display: flex; flex-direction: column; gap: 6px; }
+.gift-allies button { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: .6em .8em; text-align: left; }
+.gift-allies button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); font-weight: 700; }
+.gift-allies small { color: var(--muted); font-weight: 400; white-space: nowrap; }
+.gift-picker .primary { font-size: 17px; padding: .75em; }

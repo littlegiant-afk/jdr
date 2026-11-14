@@ -1,9 +1,9 @@
 // Écran du téléphone d'un joueur : choisir son perso, puis déplacer son token.
 
 import { Board } from './board.js';
-import { $, connect, el, oddsText, playerColor, portraitUrl, POSTURES, postureLine, postureSeg, rollOdds, sheetUrl, storage } from './common.js';
+import { $, connect, el, giftText, oddsText, playerColor, portraitUrl, POSTURES, postureLine, postureSeg, rollDetailText, rollOdds, sheetUrl, storage } from './common.js';
 import { DICE, OUTCOMES, rollDice } from './dice.js';
-import { renderInventory, renderStats } from './sheet.js';
+import { renderInventory, renderProfile, renderStats } from './sheet.js';
 import { canReachDoor } from './sight.js';
 
 let view = null;
@@ -83,6 +83,10 @@ function onMessage(msg) {
   } else if (msg.type === 'roll' && rollCard?.free && !rollCard.id && msg.free && msg.character_id === me) {
     rollCard.id = msg.id;
     showRollResult(msg); // mon lancer libre
+  } else if (msg.type === 'gift' && msg.character_id === me) {
+    toast(giftText(msg));
+  } else if (msg.type === 'gift' && msg.target_id === me) {
+    toast(`${msg.name} te soigne : +${msg.healed} PV`);
   } else if (msg.type === 'roll_refused') {
     if (rollCard?.free) closeRollCard();
     toast(msg.reason);
@@ -123,8 +127,9 @@ function renderSheet(c) {
   $('#panel-posture').replaceChildren();
   el('h2', '', $('#panel-posture')).textContent = 'Posture';
   postureSeg($('#panel-posture'), c.posture, setPosture);
-  $('#sheet-pdf').hidden = !c.sheet;
-  if (c.sheet) $('#sheet-pdf').href = sheetUrl(c.sheet);
+  renderProfile($('#profile'), c, sendSheet, { party: Object.values(view.characters) });
+  $('#sheet-pdf').hidden = !c.sheet_pdf;
+  if (c.sheet_pdf) $('#sheet-pdf').href = sheetUrl(c.sheet_pdf);
   renderInventory($('#inventory'), c, sendSheet);
 }
 
@@ -209,6 +214,8 @@ function renderRollCard(playing) {
   card.dataset.id = rollCard.id;
   card.querySelector('.ask').textContent = 'Le MJ te demande un jet';
   card.querySelector('h2').textContent = rollCard.label || (rollCard.die === 100 ? 'Jet de dés' : `Lancer un d${rollCard.die}`);
+  card.querySelector('.detail').textContent = rollDetailText(rollCard.detail);
+  card.querySelector('.detail').hidden = !rollCard.detail;
   card.querySelector('.dice').replaceChildren();
   card.querySelector('.dice').hidden = true;
   card.querySelector('.result').hidden = true;
@@ -261,6 +268,7 @@ function freeRoll(sides) {
   card.querySelector('.ask').textContent = 'Lancer libre';
   card.querySelector('h2').textContent = sides === 100 ? 'd100' : `d${sides}`;
   card.querySelector('.target').textContent = '';
+  card.querySelector('.detail').hidden = true;
   card.querySelector('.dice').replaceChildren();
   card.querySelector('.dice').hidden = false;
   card.querySelector('.result').hidden = true;

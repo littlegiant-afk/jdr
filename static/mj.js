@@ -3,8 +3,8 @@
 // (brouillard, murs, notes, ping) sont dans la barre collée à la carte.
 
 import { Board, strokePath } from './board.js';
-import { $, connect, el, svg, throttle, uid, portraitUrl, imageUrl, sheetUrl, fileLabel, playerColor, storage, timerState, formatClock, POSTURES, postureSeg, rollOdds } from './common.js';
-import { renderInventory, renderStats, STATS } from './sheet.js';
+import { $, connect, el, giftText, svg, throttle, uid, portraitUrl, imageUrl, sheetUrl, fileLabel, playerColor, storage, timerState, formatClock, POSTURES, postureSeg, rollDetailText, rollOdds, SCORES } from './common.js';
+import { renderInventory, renderProfile, renderStats, STATS } from './sheet.js';
 import { DICE, OUTCOMES } from './dice.js';
 
 const SIZES = [[0.25, 'Minuscule (¼ case)'], [0.5, 'Normal (½ case)'], [1, 'Grand (1 case)'], [2, 'Énorme (2×2)'], [3, 'Gigantesque (3×3)']];
@@ -23,6 +23,7 @@ let clockOffset = 0; // écart entre l'heure du serveur et celle de ce PC (chron
 let timerMode = storage('jdr.mj.timer-mode') === 'up' ? 'up' : 'down'; // derniers jets (envoyés par le serveur)
 const rollWho = new Set(); // persos qui devront lancer le prochain jet demandé
 let rollDie = 100; // dé du prochain jet demandé (100 : jet de %)
+let rollStat = null; // jet de % sur une stat de la fiche ('physique', 'social', 'mental'), ou null : % choisi
 let gmDie = 20; // dé que le MJ lance lui-même
 // "token:<id>", "note:<id>", "wall:<id>", "char:<id>" (fiche d'un perso), "npc:<id>" (fiche d'un PNJ) ou null
 let selected = null;
@@ -92,6 +93,8 @@ function onMessage(msg) {
       viewMap = files.maps.includes(state.active_map) ? state.active_map : files.maps[0] ?? null;
     }
     render();
+  } else if (msg.type === 'gift') {
+    flash(`${msg.name} utilise ${giftText(msg)}`, 5000);
   } else if (msg.type === 'move') {
     const token = state?.maps[msg.map]?.tokens[msg.id];
     if (!token) return;
@@ -276,6 +279,7 @@ function renderDice() {
   for (const b of document.querySelectorAll('#free-dice button')) b.classList.toggle('on', (b.dataset.free === '1') === state.free_dice);
   const percent = rollDie === 100;
   $('#roll-pct-row').hidden = !percent;
+  renderRollBase(percent);
   // Désavantage : proposé si au moins un des persos choisis en a un.
   const withDis = characters.filter(c => rollWho.has(c.id) && c.disadvantage);
   $('#roll-dis-row').hidden = !percent || !withDis.length;
@@ -302,8 +306,10 @@ function renderDice() {
     };
   }
   $('#roll-all').textContent = characters.length && characters.every(c => rollWho.has(c.id)) ? 'Personne' : 'Tout le groupe';
-  $('#roll-ask').disabled = !rollWho.size;
-  $('#roll-ask').textContent = rollWho.size > 1 ? `Demander le jet (${rollWho.size} joueurs)` : 'Demander le jet';
+  // Jet sur une stat : seuls les persos qui l'ont sur leur fiche lanceront.
+  const rolling = percent && rollStat ? rollTargets().filter(t => t.target != null).length : rollWho.size;
+  $('#roll-ask').disabled = !rolling;
+  $('#roll-ask').textContent = rolling > 1 ? `Demander le jet (${rolling} joueurs)` : 'Demander le jet';
 
   const pending = Object.values(state.rolls ?? {}).sort((a, b) => a.created - b.created);
   $('#roll-pending-block').hidden = !pending.length;
@@ -322,7 +328,7 @@ function renderDice() {
     } else {
       // Sans compter l'avantage : c'est le joueur qui choisit de l'utiliser au moment de lancer.
       const odds = rollOdds(r.target, c?.posture, r.disadvantage ? -10 : 0);
-      el('small', '', name).textContent = `${r.label || 'Jet'} · ${odds.target} %${odds.target !== r.target ? ` (base ${r.target})` : ''}${r.show_target ? '' : ' caché'}${posture ? ` · ${posture.icon}` : ''}${r.disadvantage ? ' ▬' : ''}${c?.advantage ? ' ✚' : ''}${odds.crit > 5 ? ` crit. 1-${odds.crit}` : ''}`;
+      el('small', '', name).textContent = `${r.label || 'Jet'}${r.detail ? ` (${rollDetailText(r.detail)})` : ''} · ${odds.target} %${odds.target !== r.target ? ` (base ${r.target})` : ''}${r.show_target ? '' : ' caché'}${posture ? ` · ${posture.icon}` : ''}${r.disadvantage ? ' ▬' : ''}${c?.advantage ? ' ✚' : ''}${odds.crit > 5 ? ` crit. 1-${odds.crit}` : ''}`;
     }
     button(li, 'Lancer', () => send('roll', { id: r.id })).title = 'Lancer les dés à sa place (s\'il n\'a pas son téléphone)';
     button(li, '×', () => send('roll_cancel', { id: r.id }), 'danger').title = 'Annuler ce jet';
@@ -542,6 +548,13 @@ function renderCharacters(map) {
   }
   $('#place-all').hidden = !map || !characters.length || characters.every(c => Object.values(map.tokens).some(t => t.character_id === c.id));
   portraitSelect($('#char-portrait'), $('#char-portrait').value, pcPortraits());
+  // Fiches pas encore données à un perso, pour en créer un depuis sa fiche.
+  const sheetSelect = $('#char-sheet');
+  const free = files.sheets.filter(s => !characters.some(c => c.sheet === s.id));
+  const current = sheetSelect.value;
+  sheetSelect.replaceChildren(new Option(free.length ? 'Depuis une fiche... (facultatif)' : 'Pas de fiche libre dans joueurs/', ''));
+  for (const s of free) sheetSelect.add(new Option(sheetLabel(s), s.id));
+  sheetSelect.value = free.some(s => s.id === current) ? current : '';
 }
 
 function renderNpcs(map) {
@@ -791,6 +804,10 @@ function characterSheet(box, character) {
     send('char_update', { id: character.id, fields: { vision: value } });
   };
   sheetField(box, character);
+  if (character.profile) {
+    el('h4', '', box).textContent = 'Fiche du perso';
+    renderProfile(el('div', 'profile', box), character, sendSheet, { party: Object.values(state.characters) });
+  }
   el('h4', '', box).textContent = 'Inventaire';
   renderInventory(el('div', '', box), character, sendSheet);
 }
@@ -803,22 +820,96 @@ function postureField(box, holder, update) {
 }
 
 // Fiche PDF du perso (dossier fiches/) : le joueur l'ouvre depuis sa Fiche, sur son téléphone.
+// Fiche d'un perso dans joueurs/ : « Durgrim Casse-Roc (dugrim) · JSON + PDF ».
+const sheetLabel = s => `${s.name}${s.name !== s.id ? ` (${s.id})` : ''} · ${[s.json && 'JSON', s.pdf && 'PDF'].filter(Boolean).join(' + ')}${s.error ? ' ⚠' : ''}`;
+
+// Fiche du perso : son JSON remplit la fiche (nom, barres, stats, dons...), son PDF s'ouvre sur le téléphone.
 function sheetField(box, character) {
   const row = el('div', 'pdf', box);
-  const select = field(row, 'Fiche PDF (dossier fiches/)', el('select'));
-  select.add(new Option(files.sheets.length ? 'Aucune' : 'Aucune (dossier fiches/ vide)', ''));
-  for (const file of files.sheets) select.add(new Option(fileLabel(file), file));
-  if (character.sheet && !files.sheets.includes(character.sheet)) {
-    select.add(new Option(`${fileLabel(character.sheet)} (introuvable)`, character.sheet));
-  }
+  const select = field(row, 'Fiche (dossier joueurs/)', el('select'));
+  select.add(new Option(files.sheets.length ? 'Aucune' : 'Aucune (dossier joueurs/ vide)', ''));
+  for (const s of files.sheets) select.add(new Option(sheetLabel(s), s.id));
+  const info = files.sheets.find(s => s.id === character.sheet);
+  if (character.sheet && !info) select.add(new Option(`${character.sheet} (introuvable)`, character.sheet));
   select.value = character.sheet ?? '';
+  select.title = 'Choisir une fiche remplace le nom, les PV, la psy et la posture du perso par ceux de la fiche';
   select.onchange = () => send('char_update', { id: character.id, fields: { sheet: select.value || null } });
-  if (character.sheet) {
+  if (character.sheet_pdf) {
     const open = el('a', '', row);
-    open.textContent = 'Ouvrir';
-    open.href = sheetUrl(character.sheet);
+    open.textContent = 'PDF';
+    open.href = sheetUrl(character.sheet_pdf);
     open.target = '_blank';
   }
+  if (info?.error) el('p', 'sheet-error', box).textContent = `⚠ joueurs/json/${info.id}.json : ${info.error}${character.profile ? ' (la dernière version valide reste utilisée)' : ''}`;
+  else if (info && !info.json) el('p', 'hint', box).textContent = `Pas de joueurs/json/${info.id}.json : seul le PDF est relié.`;
+}
+
+// Base d'un jet de % : un % choisi par le MJ, ou une stat de la fiche (+ compétence + malus / bonus).
+function renderRollBase(percent) {
+  const seg = $('#roll-base');
+  seg.hidden = !percent;
+  seg.replaceChildren();
+  for (const [key, label] of [[null, '% fixe'], ...SCORES]) {
+    const b = el('button', key === rollStat ? 'on' : '', seg);
+    b.type = 'button';
+    b.textContent = label;
+    b.onclick = () => { rollStat = key; renderDice(); };
+  }
+  const stat = percent && rollStat;
+  $('#roll-stat-row').hidden = !stat;
+  $('#roll-target-label').hidden = !!stat;
+  $('#roll-preview').hidden = !stat || !rollWho.size;
+  if (!stat) return;
+
+  // Compétences des persos choisis (de tous s'il n'y en a aucun), regroupées par nom.
+  const pool = Object.values(state.characters).filter(c => !rollWho.size || rollWho.has(c.id));
+  const skills = new Map();
+  for (const c of pool) {
+    for (const s of c.profile?.competences ?? []) {
+      const key = plainName(s.nom);
+      if (!skills.has(key)) skills.set(key, { nom: s.nom, who: [] });
+      skills.get(key).who.push(`${c.name.split(' ')[0]} ${s.bonus < 0 ? '−' : '+'}${Math.abs(s.bonus)}`);
+    }
+  }
+  const select = $('#roll-skill');
+  const options = [...skills.values()].sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+  const signature = JSON.stringify(options);
+  if (select.dataset.v !== signature) {
+    const current = select.value;
+    select.dataset.v = signature;
+    select.replaceChildren(new Option(options.length ? 'Sans compétence' : 'Aucune compétence sur leurs fiches', ''));
+    for (const s of options) select.add(new Option(`${s.nom} (${s.who.join(', ')})`, s.nom));
+    select.value = options.some(s => s.nom === current) ? current : '';
+  }
+
+  const preview = $('#roll-preview');
+  preview.replaceChildren();
+  for (const t of rollTargets()) {
+    const li = el('li', t.target == null ? 'skip' : '', preview);
+    li.style.setProperty('--c', playerColor(state.characters, t.character.id));
+    el('b', '', li).textContent = t.character.name;
+    li.append(t.target == null ? ` : pas de ${SCORES.find(([k]) => k === rollStat)[1]} sur sa fiche, pas de jet`
+      : ` : ${rollDetailText(t.detail)} = ${t.target} %`);
+  }
+}
+
+// Nom sans accents ni majuscules, pour reconnaître une compétence d'une fiche à l'autre (comme plain dans server.py).
+const plainName = s => s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+const rollModifier = () => Math.max(-100, Math.min(100, Math.round(Number($('#roll-mod').value) || 0)));
+
+// % de chaque perso choisi pour un jet sur une stat (comme op_roll_request dans server.py), sans la
+// posture ni l'avantage, qui comptent au moment du lancer. target null : pas cette stat sur sa fiche.
+function rollTargets() {
+  const skill = plainName($('#roll-skill').value);
+  const modifier = rollModifier();
+  return [...rollWho].map(id => state.characters[id]).filter(Boolean).map(character => {
+    const p = character.profile;
+    if (p?.[rollStat] == null) return { character, target: null };
+    const found = skill ? p.competences.find(s => plainName(s.nom) === skill) : null;
+    const detail = { stat: rollStat, value: p[rollStat], skill: found?.nom ?? null, bonus: found?.bonus ?? 0, modifier };
+    return { character, detail, target: Math.max(0, Math.min(100, detail.value + detail.bonus + modifier)) };
+  });
 }
 
 // Statistiques d'un PNJ (sur le modèle des fiches de perso) : niveau, Physique / Social / Mental
@@ -1416,18 +1507,22 @@ $('#roll-all').onclick = () => {
 $('#roll-form').onsubmit = e => {
   e.preventDefault();
   const target = Math.round(Number($('#roll-target').value));
-  if (!rollWho.size || !Number.isFinite(target)) return;
+  const stat = rollDie === 100 ? rollStat : null;
+  if (!rollWho.size || (!stat && !Number.isFinite(target))) return;
   send('roll_request', {
     characters: [...rollWho],
     label: $('#roll-label').value.trim(),
     die: rollDie,
-    target: Math.max(0, Math.min(100, target)),
+    target: Number.isFinite(target) ? Math.max(0, Math.min(100, target)) : 50,
+    ...(stat ? { stat, skill: $('#roll-skill').value || null, modifier: rollModifier() } : {}),
     show_target: $('#roll-show').checked,
     disadvantage: rollDie === 100 && $('#roll-dis').checked,
   });
   $('#roll-label').value = '';
   $('#roll-dis').checked = false;
 };
+$('#roll-skill').onchange = () => renderDice();
+$('#roll-mod').oninput = () => renderDice();
 const gmRoll = secret => send('gm_roll', { die: gmDie, secret, label: $('#gm-die-label').value.trim() });
 $('#gm-die-tv').onclick = () => gmRoll(false);
 $('#gm-die-secret').onclick = () => gmRoll(true);
@@ -1459,9 +1554,11 @@ $('#tv-clear').onclick = () => sendTv({ show: null });
 $('#char-form').onsubmit = e => {
   e.preventDefault();
   const name = $('#char-name').value.trim();
-  if (!name) return;
-  send('char_add', { character: { id: uid(), name, portrait: $('#char-portrait').value || null } });
+  const sheet = $('#char-sheet').value || null;
+  if (!name && !sheet) return flash('Donne un nom au perso, ou choisis sa fiche.');
+  send('char_add', { character: { id: uid(), name, sheet, portrait: $('#char-portrait').value || null } });
   $('#char-name').value = '';
+  $('#char-sheet').value = '';
 };
 
 $('#place-all').onclick = () => {

@@ -38,7 +38,8 @@ Pour changer de port : `./start.sh --port 8080`.
 | `portraits/` | les portraits des persos joueurs |
 | `portraits/pnj/` | les portraits des PNJ et des monstres |
 | `images/` | ce que tu veux montrer sur la TV : lettre, objet, lieu, illustration... |
-| `fiches/` | les fiches de perso en PDF, que chaque joueur ouvre depuis son téléphone |
+| `joueurs/json/` | les fiches des persos en JSON, qui remplissent leur fiche dans l'appli (voir plus bas) |
+| `joueurs/fiches/` | les fiches des persos en PDF, que chaque joueur ouvre depuis son téléphone |
 
 Les images apparaissent dans l'écran MJ au bout de quelques secondes, sans redémarrer. Ces dossiers sont ignorés par git.
 
@@ -82,7 +83,68 @@ Sur son téléphone, le joueur voit ses barres en bas de l'écran. Il les baisse
 
 Le bouton « Fiche » ouvre la liste de ce que possède le perso : le joueur ajoute des objets avec une quantité, les renomme, change la quantité ou les retire. Tu vois et modifies l'inventaire de chaque perso dans sa fiche. Un joueur ne voit que son propre inventaire.
 
-Fiche PDF : dépose les fiches de perso dans le dossier `fiches/`, puis choisis la bonne dans la fiche du perso (menu « Fiche PDF », sous la vision ; « Ouvrir » te la montre). Le joueur trouve alors un bouton « Ouvrir ma fiche de perso (PDF) » en haut de sa Fiche, sur son téléphone. Le dossier n'est pas protégé : un joueur qui connaît le nom d'un fichier peut ouvrir la fiche d'un autre.
+### Fiches des persos : JSON et PDF
+
+Chaque perso peut avoir une fiche dans le dossier `joueurs/`, faite de deux fichiers qui portent le même nom :
+
+- `joueurs/json/dugrim.json` remplit sa fiche dans l'appli : nom, PV et psy max, Physique / Social / Mental, compétences, dons, langues, histoire, et met son équipement dans son inventaire ;
+- `joueurs/fiches/dugrim.pdf` est la fiche à lire, que le joueur ouvre depuis son téléphone (« Ouvrir ma fiche de perso (PDF) »).
+
+L'un ou l'autre suffit. Pour relier une fiche, choisis-la dans « + Nouveau perso » (« Depuis une fiche... » : le nom du perso vient de la fiche), ou dans la fiche d'un perso existant (menu « Fiche », sous la vision ; « PDF » ouvre le PDF). Le perso prend alors le nom, les PV, la psy et la posture de base de sa fiche.
+
+Quand le fichier JSON change (montée de niveau, nouveau don...), l'appli le relit toute seule en quelques secondes. Le nom et les max des barres suivent la fiche ; les PV et la psy actuels sont gardés, ramenés sous le nouveau max si besoin, et la posture n'est pas touchée. Si le fichier a une erreur, elle s'affiche en rouge dans la fiche du perso, avec la ligne fautive, et l'appli garde la dernière version valide.
+
+**Équipement** : chaque objet de l'équipement de la fiche arrive dans l'inventaire du perso, avec une quantité de 1 et sa description en petit dessous. Le joueur (ou toi) le gère comme les autres objets : − / + pour la quantité, × pour le retirer. Quand le JSON gagne un nouvel objet, il est ajouté à l'inventaire ; un objet retiré ne revient jamais tout seul, et les quantités ne sont jamais touchées. Un objet déjà dans l'inventaire sous le même nom n'est pas ajouté une deuxième fois.
+
+Sur son téléphone, dans « Fiche », le joueur voit tout ce que dit sa fiche. Chaque don a un bouton **Utiliser** : son coût est retiré de ses barres et la TV l'annonce (« Durgrim utilise Tête la première, −2 psy »). Il faut assez de psy ; les PV, eux, peuvent descendre jusqu'à 0. Un don au coût « X » ouvre un choix : − / + pour régler X (jusqu'à la psy disponible), et la description se met à jour (« Soigne **3** PV pour **3** psy »). Un don de soin demande en plus qui soigner, lui-même ou un autre perso : les PV sont rendus tout seuls, sans dépasser le max, et la TV l'annonce (« Durgar +3 PV »). L'appli reconnaît un don de soin à sa description (« Soigne X PV... », « soigne 2 PV ») ou au champ `"soin"`. En posture Focus, tout don qui coûte de la psy en coûte 1 de moins : 3 psy → 2, 1 psy → gratuit, X psy → X − 1 (le choix de X va donc jusqu'à sa psy + 1). La fiche affiche le coût réduit, marqué « (Focus) ». Tu peux aussi utiliser un don à la place du joueur, depuis sa fiche sur ton écran. Un joueur ne reçoit que sa propre fiche, pas celle des autres.
+
+Le dossier `joueurs/fiches/` n'est pas protégé : un joueur qui connaît le nom d'un fichier peut ouvrir le PDF d'un autre. (L'ancien dossier `fiches/` est déplacé tout seul dans `joueurs/fiches/` au démarrage.)
+
+**Format du JSON** (exemple : Durgrim). Tous les champs sont facultatifs ; les nombres peuvent aussi s'écrire en texte (`"75 %"`, `"+15 %"`) :
+
+```json
+{
+  "nom": "Durgrim Casse-Roc",
+  "race": "Nain des Profondeurs",
+  "portrait": "durgrim.png",
+  "niveau": 1,
+  "vie": 7,
+  "psy": 5,
+  "physique": 75,
+  "social": 55,
+  "mental": 40,
+  "posture": "offensive",
+  "themes": "Force, Loyauté, Obstination",
+  "style": "Frontal / Instinctif",
+  "histoire": "Durgrim est le troisième fils d'un clan de forgerons...\nLe jour où des pillards...",
+  "langues": ["Commun", "Nain des Profondeurs"],
+  "competences": [
+    { "nom": "Fracasse-Roc", "bonus": 15 },
+    { "nom": "Encaisser les coups", "bonus": 10 }
+  ],
+  "dons": [
+    { "nom": "Tête la première", "cout_psy": 2, "description": "Charge : +1D6 dégâts et renverse la cible" },
+    { "nom": "Utilise ta tête !", "cout_psy": 2, "cout_pv": 4, "description": "..." },
+    { "nom": "Injections de vitalité", "cout": "X psy", "description": "Soigne X PV pour X psy dépensés" },
+    { "nom": "Feu d'enfer", "cout_psy": 3, "description": "1d8 + 3 de feu sur une zone" },
+    { "nom": "Encaisser les coups", "passif": true, "description": "Réduit les dégâts subis de 1" }
+  ],
+  "equipement": [
+    { "nom": "Hache de guerre de son frère", "description": "1D6 dégâts" }
+  ]
+}
+```
+
+| Champ | |
+|---|---|
+| `portrait` | une image du dossier `portraits/` (facultatif) |
+| `vie`, `psy` | les max des barres de PV et de psy |
+| `physique`, `social`, `mental` | en %, de 0 à 100 : la base des jets sur une stat |
+| `posture` | posture de base : `focus`, `offensive` ou `defensive` (accents et majuscules acceptés) |
+| `langues` | une liste, ou un texte séparé par des virgules |
+| `competences` | `nom` et `bonus` en % (ajouté au jet quand tu choisis la compétence), `description` facultative |
+| `dons` | `nom`, `description`, et le coût : soit `cout` en texte comme sur la fiche (`"2 psy"`, `"X psy"`, `"2 psy / 4 pv"`, `"Passif"`), soit `cout_psy` et `cout_pv` (un nombre ou `"X"`). En plus, facultatifs : `passif: true` (pas de bouton Utiliser), `soin` (PV rendus : un nombre ou `"X"`, si la description ne dit pas « Soigne ... PV ») |
+| `equipement` | `nom` et `description` (ou juste un texte par objet) : chaque objet arrive dans l'inventaire du perso, quantité 1 |
 
 Un joueur qui s'est trompé de perso touche son portrait ou son nom, en haut de l'écran (icône ⇄), pour revenir au choix des persos. Le bouton « Retour » le ramène à son perso actuel s'il ne veut finalement pas en changer.
 
@@ -122,11 +184,11 @@ Chaque perso et chaque PNJ a une posture, Focus au départ :
 
 | Posture | Effet |
 |---|---|
-| 🌀 Focus | +5 % aux jets ; ses sorts coûtent 1 psy de moins |
+| 🌀 Focus | +5 % aux jets ; ses dons coûtent 1 psy de moins |
 | 👊 Offensive | réussite critique de 1 à 10 au lieu de 1 à 5, sur tous ses jets ; dégâts complets sur les attaques |
 | 🛡️ Défensive | peut riposter à une attaque |
 
-L'appli applique elle-même les effets sur les dés : le +5 % du Focus et les critiques élargis de l'Offensive. Elle prend la posture au moment où les dés sont lancés. Le reste (coût des sorts, dégâts, riposte) est rappelé à l'écran, à toi de l'appliquer.
+L'appli applique elle-même les effets sur les dés : le +5 % du Focus et les critiques élargis de l'Offensive. Elle prend la posture au moment où les dés sont lancés. Elle retire aussi 1 psy au coût des dons utilisés en Focus depuis la fiche. Le reste (dégâts, riposte) est rappelé à l'écran, à toi de l'appliquer.
 
 - **Persos** : le joueur choisit sa posture avec les trois boutons en bas de son téléphone, au-dessus de ses barres, ou dans sa Fiche. La carte d'un jet ne propose pas de la changer : il lance avec sa posture du moment. Toi, tu la changes dans la fiche du perso. Elle est toujours visible : sur son token (une pastille sur le côté), dans le bandeau du groupe sur la TV, et sous le résultat de ses jets.
 - **PNJ** : tu choisis la posture dans la fiche d'un PNJ unique, ou dans celle de chaque token d'un PNJ générique (chaque gobelin la sienne). « Posture visible aux joueurs », cochée par défaut, affiche sa pastille sur son token pour les joueurs. Décochée, toi seul la vois, en pointillés.
@@ -137,11 +199,15 @@ Le jeu se joue au d100 : on réussit si on fait le % demandé ou moins. De 1 à 
 
 Dans l'onglet Dés :
 
-1. Écris pour quoi est le jet (« Crocheter la serrure », facultatif), choisis le dé (« % » pour un jet de réussite, ou d4, d6, d8, d10, d12, d20 pour un simple nombre, des dégâts par exemple) et, pour un jet de %, le % de réussite. Décoche « % visible » pour que ni le joueur ni la TV ne le voient : ils ne verront que le nombre tiré et Réussite / Échec.
+1. Écris pour quoi est le jet (« Crocheter la serrure », facultatif), choisis le dé (« % » pour un jet de réussite, ou d4, d6, d8, d10, d12, d20 pour un simple nombre, des dégâts par exemple) et, pour un jet de %, sur quoi il porte :
+   - **% fixe** : tu tapes le % de réussite ;
+   - **Physique, Social ou Mental** : le % vient de la fiche JSON de chaque perso. Choisis si tu veux une compétence (son bonus s'ajoute pour les persos qui l'ont) et un malus (négatif) ou un bonus. L'aperçu montre le calcul pour chacun : « Durgrim : Physique 75 % + 15 % Fracasse-Roc − 10 % = 80 % ». Un perso sans cette stat sur sa fiche ne reçoit pas le jet. Le joueur voit le même calcul sur la carte du jet, puis la posture, l'avantage et le désavantage s'ajoutent comme d'habitude.
+
+   Décoche « % visible » pour que ni le joueur ni la TV ne voient le % (ni son calcul) : ils ne verront que le nombre tiré et Réussite / Échec.
 2. Choisis qui lance : un ou plusieurs persos (« Tout le groupe » les coche tous), puis « Demander le jet ». Chaque perso choisi reçoit son propre jet.
 3. Sur son téléphone, le joueur voit le jet demandé et touche « Lancer les dés ». Deux d10 (dizaines et unités) roulent sur la TV et sur son téléphone, puis le résultat s'affiche en grand : Réussite, Échec, Réussite critique ou Échec critique. Si plusieurs joueurs lancent en même temps, la TV montre les résultats l'un après l'autre.
 
-**Avantage et désavantage** : dans la fiche d'un perso, tu lui donnes un avantage et/ou un désavantage (au plus un de chaque). Ils sont marqués ✚ et ▬ dans ta liste et sur son téléphone.
+**Avantage et désavantage** : dans la fiche d'un perso, tu lui donnes un avantage et/ou un désavantage (au plus un de chaque). Ils sont marqués ✚ et ▬ dans ta liste, sur son téléphone, et sur son token pour tout le monde (une pastille verte en haut à gauche, rouge en bas à gauche). La pastille apparaît avec un petit rebond et éclate quand elle sert sur un jet.
 
 - L'avantage, c'est le joueur qui choisit de l'utiliser : la carte du jet lui propose « Utiliser mon avantage (+10 %) ».
 - Le désavantage, c'est toi : en demandant un jet de % à un perso qui en a un, coche « Appliquer le désavantage (−10 %) ».

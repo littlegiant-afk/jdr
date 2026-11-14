@@ -22,7 +22,7 @@ export function svg(tag, attrs = {}, parent) {
 const fileUrl = (folder, name) => `/${folder}/${name.split('/').map(encodeURIComponent).join('/')}`;
 export const portraitUrl = name => fileUrl('portraits', name);
 export const imageUrl = name => fileUrl('images', name);
-export const sheetUrl = name => fileUrl('fiches', name);
+export const sheetUrl = name => fileUrl('joueurs/fiches', name);
 
 // Nom lisible d'un fichier image : « pnj/Gobelin_archer.png » -> « Gobelin archer ».
 export const fileLabel = name => name.split('/').pop().replace(/\.[^.]+$/, '').replace(/_+/g, ' ').trim();
@@ -118,7 +118,7 @@ export function formatClock(total) {
 // Postures des persos et des PNJ. Le serveur applique les effets sur les dés (bonus du Focus,
 // critiques élargis de l'Offensive) ; le reste est un rappel pour la table.
 export const POSTURES = {
-  focus: { label: 'Focus', icon: '🌀', effect: '+5 % aux jets · sorts à 1 psy de moins' },
+  focus: { label: 'Focus', icon: '🌀', effect: '+5 % aux jets · dons à 1 psy de moins' },
   offensive: { label: 'Offensive', icon: '👊', effect: 'Réussite critique de 1 à 10 · dégâts complets' },
   defensive: { label: 'Défensive', icon: '🛡️', effect: 'Peut riposter à une attaque' },
 };
@@ -143,6 +143,51 @@ export function oddsText(base, posture, { advantage = false, disadvantage = fals
   return parts.length ? `${base} % ${parts.join(' ')} = ${target} %` : `${target} %`;
 }
 
+export const SCORES = [['physique', 'Physique'], ['social', 'Social'], ['mental', 'Mental']];
+
+// Calcul du % d'un jet sur une stat : « Physique 75 % + Fracasse-Roc 15 % − 10 % ».
+export function rollDetailText(d) {
+  if (!d) return '';
+  const signed = v => `${v < 0 ? '−' : '+'} ${Math.abs(v)} %`;
+  const label = SCORES.find(([k]) => k === d.stat)?.[1] ?? d.stat;
+  return [`${label} ${d.value} %`, d.skill ? `${signed(d.bonus)} ${d.skill}` : '', d.modifier ? signed(d.modifier) : '']
+    .filter(Boolean).join(' ');
+}
+
+// Coût d'un don ({ psy, hp }) : « X » vaut `amount` ; en posture Focus, un don qui coûte de la psy
+// en coûte 1 de moins (1 psy : gratuit ; X psy : X − 1). Même calcul que gift_cost dans server.py.
+export function giftCost(gift, posture, amount = null) {
+  const resolve = cost => (cost === 'X' ? amount : cost) ?? 0;
+  let psy = resolve(gift.cout_psy);
+  const hp = resolve(gift.cout_pv);
+  if (posture === 'focus' && psy > 0) psy -= 1;
+  return { psy, hp };
+}
+
+// X maximum pour un don « X psy » : toute sa psy (une de plus en Focus, où il coûte X − 1).
+export const giftMaxAmount = (gift, character) =>
+  gift.cout_psy === 'X' ? character.psy + (character.posture === 'focus' ? 1 : 0) : 99;
+
+// Le joueur doit-il choisir combien dépenser (coût ou soin « X ») ?
+export const giftNeedsAmount = gift => [gift.cout_psy, gift.cout_pv, gift.soin].includes('X');
+
+// Annonce d'un don utilisé : « Injections de vitalité (X = 3) : −3 psy · Durgar +3 PV ».
+export function giftText(g) {
+  const name = `${g.gift}${g.amount != null ? ` (X = ${g.amount})` : ''}`;
+  const effects = [g.cost ? `−${g.cost.replace(' · ', ' · −')}` : '', g.target_name ? `${g.target_name} +${g.healed} PV` : ''];
+  return [name, effects.filter(Boolean).join(' · ')].filter(Boolean).join(' : ');
+}
+
+// Coût d'un don à afficher : « 2 psy », « X psy », « 1 psy (Focus) », « X − 1 psy (Focus) », « Passif ».
+export function giftCostText(gift, posture) {
+  if (gift.passif) return 'Passif';
+  const focus = posture === 'focus' && !!gift.cout_psy;
+  const psy = gift.cout_psy === 'X' ? (focus ? 'X − 1 psy' : 'X psy')
+    : gift.cout_psy ? (focus && gift.cout_psy === 1 ? '0 psy' : `${focus ? gift.cout_psy - 1 : gift.cout_psy} psy`) : '';
+  const parts = [psy, gift.cout_pv ? `${gift.cout_pv} PV` : ''].filter(Boolean);
+  return (parts.join(' · ') || 'Gratuit') + (focus ? ' (Focus)' : '');
+}
+
 // Trois boutons Focus / Offensive / Défensive, et l'effet de la posture choisie en dessous.
 export function postureSeg(parent, current, onchange, { effect = true } = {}) {
   const box = el('div', 'posture-box', parent);
@@ -164,7 +209,7 @@ export function postureLine(r) {
   const p = POSTURES[r.posture];
   const extra = [r.advantage ? '✚ avantage +10 %' : '', r.disadvantage ? '▬ désavantage −10 %' : ''].filter(Boolean).join(' · ');
   if (!p) return extra;
-  const line = r.posture === 'focus' ? `${p.icon} Focus : +5 % · sorts à 1 psy de moins`
+  const line = r.posture === 'focus' ? `${p.icon} Focus : +5 % · dons à 1 psy de moins`
     : `${p.icon} ${p.label} : ${p.effect.charAt(0).toLowerCase()}${p.effect.slice(1)}`;
   return extra ? `${line} · ${extra}` : line;
 }
