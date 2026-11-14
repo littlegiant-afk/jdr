@@ -466,8 +466,13 @@ export class Board {
   }
 
   renderToken(key, t) {
-    // Enfants : visage, barres, posture, nom (le nom doit rester le dernier).
-    const node = this.element(key, 'token', n => { el('div', 'face', n); el('div', 'bars', n); el('div', 'posture', n); el('div', 'label', n); });
+    // Enfants : visage, barres, posture, avantage, désavantage, nom (le nom doit rester le dernier).
+    const node = this.element(key, 'token', n => {
+      el('div', 'face', n); el('div', 'bars', n); el('div', 'posture', n);
+      Object.assign(el('div', 'mod adv', n), { textContent: '✚', title: 'Avantage : +10 % sur un jet', hidden: true });
+      Object.assign(el('div', 'mod dis', n), { textContent: '▬', title: 'Désavantage : −10 % sur un jet', hidden: true });
+      el('div', 'label', n);
+    });
     // Au-dessus de l'obscurité : les persos dont on suit la vision (tous si on n'en suit aucune).
     // Les autres (monstres, coéquipiers d'un joueur) passent dessous, comme dans la réalité.
     const layer = t.character_id && (!this.viewers.length || this.watches(t)) ? this.pcLayer : this.npcLayer;
@@ -495,6 +500,9 @@ export class Board {
     node.lastChild.hidden = !name;
     this.renderBars(node.children[1], t);
     this.renderPosture(node.children[2], t);
+    const owner = this.owner(t);
+    this.renderMod(node.children[3], !!owner.advantage);
+    this.renderMod(node.children[4], !!owner.disadvantage);
     node.classList.toggle('hidden-token', !!t.hidden);
     node.classList.toggle('pc', !!t.character_id);
     node.classList.toggle('mine', !!this.opt.isMine?.(t));
@@ -527,6 +535,25 @@ export class Board {
     badge.title = `${posture.label} : ${posture.effect}`;
     badge.className = `posture ${owner.posture}`;
     badge.classList.toggle('secret', !t.character_id && owner.posture_visible === false);
+  }
+
+  // Pastille d'avantage ou de désavantage (persos seulement). Elle apparaît en « pop » quand le
+  // perso la gagne et éclate quand elle est utilisée ; rien n'est animé au premier affichage.
+  renderMod(badge, on) {
+    const was = badge.dataset.on;
+    badge.dataset.on = on ? '1' : '';
+    if (was === undefined) {
+      badge.hidden = !on;
+      return;
+    }
+    if (on === (was === '1')) return;
+    clearTimeout(badge.timer);
+    badge.classList.remove('pop', 'burst');
+    void badge.offsetWidth; // relance l'animation même si la même classe revient
+    badge.hidden = false;
+    badge.classList.add(on ? 'pop' : 'burst');
+    // Classe retirée après l'animation : sinon elle rejouerait quand le token change de calque.
+    badge.timer = setTimeout(() => { badge.hidden = !on; badge.classList.remove('pop', 'burst'); }, 700);
   }
 
   renderNote(key, n) {

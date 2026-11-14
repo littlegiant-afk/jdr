@@ -366,6 +366,38 @@ input[type=text], input[type=number], select, textarea {
 .token .posture.focus { background: #171a35; border-color: #7b5bd6; } /* le tourbillon bleu reste lisible */
 .token .posture.secret { opacity: .55; border-style: dashed; border-color: #fff; }
 
+/* Avantage (en haut à gauche) et désavantage (en bas à gauche) d'un token, visibles par tous */
+.token .mod {
+  position: absolute;
+  left: -8%;
+  width: max(13px, calc(var(--s) * .36px));
+  height: max(13px, calc(var(--s) * .36px));
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+  font-weight: 900;
+  font-size: max(8px, calc(var(--s) * .22px));
+  line-height: 1;
+  border: max(1px, calc(var(--s) * .03px)) solid #000a;
+  box-shadow: 0 1px 4px #0009;
+  pointer-events: none;
+}
+.token .mod.adv { top: -8%; background: #2e9e4f; --glow: #5dff8a; }
+.token .mod.dis { bottom: -8%; background: #c0392b; --glow: #ff6b5b; }
+.token .mod.pop { animation: mod-pop .55s cubic-bezier(.3, 1.6, .5, 1); }
+.token .mod.burst { animation: mod-burst .65s ease-out forwards; }
+@keyframes mod-pop {
+  from { transform: scale(0); box-shadow: 0 0 0 0 var(--glow); }
+  60% { transform: scale(1.35); box-shadow: 0 0 0 .5em transparent; }
+  to { transform: none; }
+}
+@keyframes mod-burst {
+  0% { transform: none; opacity: 1; box-shadow: 0 0 0 0 var(--glow); }
+  25% { transform: scale(1.4); filter: brightness(1.8); }
+  100% { transform: scale(2.4); opacity: 0; box-shadow: 0 0 0 .8em transparent; }
+}
+
 /* Choix de la posture (téléphone, écran MJ) */
 .posture-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
 .posture-seg button { display: flex; align-items: center; justify-content: center; gap: .3em; padding: .45em .2em; font-size: 14px; }
