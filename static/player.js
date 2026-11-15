@@ -1,10 +1,11 @@
 // Écran du téléphone d'un joueur : choisir son perso, puis déplacer son token.
 
 import { Board } from './board.js';
-import { $, connect, EFFECTS, el, giftText, oddsText, playerColor, portraitUrl, POSTURES, postureLine, postureSeg, rollDetailText, rollOdds, sheetUrl, storage } from './common.js';
+import { $, connect, EFFECTS, el, giftText, oddsText, playerColor, portraitUrl, POSTURES, postureLine, postureSeg, rollDetailText, rollOdds, sheetUrl, storage, turnRange } from './common.js';
 import { DICE, OUTCOMES, rollDice } from './dice.js';
 import { renderInventory, renderProfile, renderStats } from './sheet.js';
 import { canReachDoor } from './sight.js';
+import { playEffect, shake } from './effects.js';
 
 let view = null;
 let me = storage('jdr.character');
@@ -22,9 +23,12 @@ const net = connect('player', onMessage, online => { $('#offline').hidden = onli
 net.onOpen = () => net.send({ type: 'claim', character_id: me });
 
 const board = new Board($('#viewport'), {
-  canDrag: t => !!me && t.character_id === me && !view.frozen && !view.tv.curtain,
+  // Son token, et seulement quand le MJ lui a donné la main.
+  canDrag: t => !!me && t.character_id === me && myTurn() && !view.frozen && !view.tv.curtain,
+  limit: t => (t.character_id === me ? turnRange(view.turn, view.map?.name, view.map?.grid, view.characters) : null),
   isMine: t => !!me && t.character_id === me,
   blockFog: true,
+  lite: true, // décors et météo avec bien moins de particules
   onMove: (kind, id, x, y) => {
     if (view.map) net.send({ type: 'move', map: view.map.name, id, x, y });
   },
@@ -33,8 +37,9 @@ const board = new Board($('#viewport'), {
       if (view.map) net.send({ type: 'ping', map: view.map.name, x: Math.round(pt.x), y: Math.round(pt.y) });
       setPinging(false);
     } else if (kind === 'door') toggleDoor(id);
-    else if (kind === 'token' && view.frozen && view.map?.tokens[id]?.character_id === me) {
-      toast('Le MJ a bloqué les déplacements pour le moment.');
+    else if (kind === 'token' && view.map?.tokens[id]?.character_id === me) {
+      if (view.frozen) toast('Le MJ a bloqué les déplacements pour le moment.');
+      else if (!myTurn()) toast("Ce n'est pas ton tour : attends que le MJ te donne la main.");
     }
   },
 });
@@ -83,6 +88,10 @@ function onMessage(msg) {
   } else if (msg.type === 'roll' && rollCard?.free && !rollCard.id && msg.free && msg.character_id === me) {
     rollCard.id = msg.id;
     showRollResult(msg); // mon lancer libre
+  } else if (msg.type === 'fx' && msg.map === view?.map?.name) {
+    if (view.tv.curtain) return;
+    playEffect(msg.kind, 1.2, () => (msg.x == null ? null : board.screenPoint(msg.x, msg.y)));
+    shake(msg.kind, $('#viewport'));
   } else if (msg.type === 'gift' && msg.character_id === me) {
     toast(giftText(msg));
     giftFeedback(msg.effect);
@@ -103,6 +112,102 @@ function giftFeedback(effect) {
   setTimeout(() => flash.remove(), 800);
 }
 
+const myTurn = () => !!me && view?.turn?.character_id === me;
+
+// Tour de jeu : qui a la main (bandeau sous la barre du haut), et « À toi de jouer ! » en grand
+// quand le MJ vient de te la donner.
+let turnSeen; // perso qui avait la main au dernier état reçu (undefined : premier état)
+function renderTurn(playing) {
+  const bar = $('#turn-bar');
+  const turn = view.turn;
+  const c = turn && view.characters[turn.character_id];
+  const cases = turn ? `${turn.radius} case${turn.radius > 1 ? 's' : ''}` : '';
+  bar.hidden = !playing || !me || !view.map || !c || view.frozen || view.tv.curtain;
+  if (c) {
+    bar.style.setProperty('--c', playerColor(view.characters, c.id));
+    bar.classList.toggle('mine', c.id === me);
+    bar.textContent = c.id === me ? `✋ À toi de jouer : ${cases} autour de ton départ` : `✋ Au tour de ${c.name}`;
+  }
+  const now = turn?.character_id ?? null;
+  if (turnSeen !== undefined && now === me && turnSeen !== me && playing && me) {
+    const big = $('#your-turn');
+    big.style.setProperty('--c', playerColor(view.characters, me));
+    big.querySelector('p').textContent = `Tu peux te déplacer de ${cases}.`;
+    big.hidden = false;
+    big.style.animation = 'none';
+    void big.offsetWidth;
+    big.style.animation = '';
+    setTimeout(() => { big.hidden = true; }, 2600);
+    try { navigator.vibrate?.([80, 60, 80]); } catch { /* pas de vibreur */ }
+  }
+  turnSeen = now;
+}
+
+// Messages secrets du MJ : une fenêtre à l'arrivée, la liste dans « Messages », et la réponse.
+// On retient (sur ce téléphone) jusqu'à quel message on a lu.
+let messagesOpen = false;
+const popped = new Set(); // messages déjà montrés en fenêtre
+const seenKey = () => `jdr.msg-seen.${me}`;
+const fromGm = () => (view.messages ?? []).filter(m => m.from === 'gm');
+function markSeen() {
+  const last = Math.max(0, ...fromGm().map(m => m.time));
+  storage(seenKey(), String(last));
+}
+const clock = t => new Date(t * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+
+function renderMessages(playing) {
+  const seen = Number(storage(seenKey()) || 0);
+  const unread = playing && me ? fromGm().filter(m => m.time > seen) : [];
+  const badge = $('#open-messages .badge');
+  badge.hidden = !unread.length;
+  badge.textContent = unread.length;
+  $('#messages-panel').hidden = !messagesOpen;
+  if (messagesOpen) {
+    if (unread.length) markSeen();
+    const list = $('#message-list');
+    const atBottom = list.childElementCount === 0 || innerHeight + $('#messages-panel').scrollTop >= $('#messages-panel').scrollHeight - 40;
+    list.replaceChildren();
+    if (!view.messages?.length) el('li', 'empty', list).textContent = 'Pas encore de message.';
+    for (const m of view.messages ?? []) {
+      const li = el('li', m.from === 'player' ? 'mine' : '', list);
+      li.append(m.text);
+      el('small', '', li).textContent = `${m.from === 'player' ? 'Toi' : 'MJ'} · ${clock(m.time)}`;
+    }
+    if (atBottom) $('#messages-panel').scrollTop = $('#messages-panel').scrollHeight;
+    return;
+  }
+  // Nouveau message : la fenêtre s'ouvre par-dessus la carte, et le téléphone vibre.
+  const fresh = unread.filter(m => !popped.has(m.id));
+  if (fresh.length) {
+    fresh.forEach(m => popped.add(m.id));
+    const texts = $('#message-pop .texts');
+    texts.replaceChildren(...unread.map(m => Object.assign(document.createElement('p'), { textContent: m.text })));
+    $('#message-pop').hidden = false;
+    try { navigator.vibrate?.([120, 80, 120]); } catch { /* pas de vibreur */ }
+  }
+}
+
+function openMessages() {
+  $('#message-pop').hidden = true;
+  inventoryOpen = false;
+  messagesOpen = true;
+  markSeen();
+  render();
+  $('#messages-panel').scrollTop = $('#messages-panel').scrollHeight;
+}
+
+$('#message-ok').onclick = () => { $('#message-pop').hidden = true; markSeen(); render(); };
+$('#message-reply').onclick = () => { openMessages(); $('#reply-text').focus(); };
+$('#open-messages').onclick = openMessages;
+$('#close-messages').onclick = () => { messagesOpen = false; render(); };
+$('#reply-form').onsubmit = e => {
+  e.preventDefault();
+  const text = $('#reply-text').value.trim();
+  if (!text) return;
+  net.send({ type: 'reply', text });
+  $('#reply-text').value = '';
+};
+
 function choose(id) {
   me = id;
   storage('jdr.character', id);
@@ -119,6 +224,10 @@ function setPosture(posture) {
 }
 
 function renderSheet(c) {
+  // PV bas ou à terre : les bords de l'écran pulsent en rouge.
+  const down = c.hp_max > 0 && c.hp <= 0;
+  document.body.classList.toggle('ko', down);
+  document.body.classList.toggle('low-hp', !down && c.hp_max > 0 && c.hp / c.hp_max <= 0.25);
   renderStats($('#stats'), c, sendSheet);
   $('#posture').replaceChildren();
   postureSeg($('#posture'), c.posture, setPosture, { effect: false });
@@ -155,7 +264,12 @@ function render() {
   $('#picker-cancel').hidden = !picking;
   $('#topbar').hidden = !playing || !me;
   $('#sheet').hidden = !playing || !me;
-  if (!playing || !me) inventoryOpen = false;
+  if (!playing || !me) {
+    inventoryOpen = false;
+    messagesOpen = false;
+    $('#message-pop').hidden = true;
+    document.body.classList.remove('ko', 'low-hp');
+  }
   $('#inventory-panel').hidden = !inventoryOpen;
   $('#waiting').textContent = playing ? 'En attente de la carte du MJ...' : 'Le MJ prépare la partie...';
 
@@ -202,6 +316,9 @@ function render() {
   board.viewers = me ? [me] : []; // si la vision est active, on ne voit que ce que voit son perso
   board.setMap(view.map?.name ?? null);
   if (view.map) board.update({ ...view.map, characters: view.characters });
+  board.setRange(turnRange(view.turn, view.map?.name, view.map?.grid, view.characters));
+  renderTurn(playing);
+  renderMessages(playing);
 }
 
 // Jet de dés : le MJ le demande, le joueur lance, les dés roulent ici et sur la TV.
@@ -312,6 +429,10 @@ async function showRollResult(r) {
   $('#roll-card .posture-line').textContent = postureLine(r);
   $('#roll-card .result').hidden = false;
   $('#roll-close').hidden = false;
+  if (r.outcome === 'crit_success' || r.outcome === 'crit_fail') {
+    const box = value.getBoundingClientRect();
+    playEffect(r.outcome === 'crit_success' ? 'or' : 'fissure', 1.4, () => ({ x: box.left + box.width / 2, y: box.top + box.height / 2, r: box.height / 2 }));
+  }
   clearTimeout(rollTimer);
   rollTimer = setTimeout(closeRollCard, 10000);
 }
@@ -344,6 +465,6 @@ $('#me').onclick = openPicker;
 $('#change').onclick = openPicker;
 $('#picker-cancel').onclick = () => { picking = false; render(); };
 $('#ping').onclick = () => setPinging(!pinging);
-$('#open-inventory').onclick = () => { inventoryOpen = true; render(); };
-$('#curtain-sheet').onclick = () => { inventoryOpen = true; render(); };
+$('#open-inventory').onclick = () => { inventoryOpen = true; messagesOpen = false; render(); };
+$('#curtain-sheet').onclick = () => { inventoryOpen = true; messagesOpen = false; render(); };
 $('#close-inventory').onclick = () => { inventoryOpen = false; render(); };

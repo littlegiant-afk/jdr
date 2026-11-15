@@ -4,13 +4,12 @@
 //  - En bas, le bandeau du groupe : portrait, PV et psy de chaque perso présent.
 //  - Par-dessus : l'image que montre le MJ, le nom du lieu au changement de carte, le rideau.
 //  - Les jets de dés : les dés roulent en plein écran, puis Réussite / Échec.
-//  - Le chronomètre du MJ, en haut à gauche (il n'est pas envoyé aux téléphones).
 // Molette / glisser pour zoomer ou se déplacer, double-clic pour revoir toute la carte.
 
 import { Board } from './board.js';
-import { $, connect, el, formatClock, imageUrl, playerColor, portraitUrl, POSTURES, postureLine, rollOdds, timerState } from './common.js';
+import { $, connect, el, imageUrl, playerColor, portraitUrl, POSTURES, postureLine, rollOdds, turnRange } from './common.js';
 import { OUTCOMES, rollDice } from './dice.js';
-import { playEffect, shakes } from './effects.js';
+import { playEffect, shake } from './effects.js';
 
 let view = null;
 let mapName = null;
@@ -21,7 +20,10 @@ const board = new Board($('#viewport'), { onMapLoaded: () => reframe(false) });
 connect('table', msg => {
   if (msg.type === 'state') {
     view = msg;
+    watchKnockouts();
     render();
+  } else if (msg.type === 'fx' && msg.map === view?.map?.name) {
+    mapEffect(msg);
   } else if (msg.type === 'move' && msg.map === view?.map?.name) {
     board.moveRemote(msg.id, msg.x, msg.y);
     follow();
@@ -53,48 +55,15 @@ function render() {
   board.viewers = Object.keys(view.characters); // la vision du groupe : tous les persos
   board.setMap(map?.name ?? null);
   if (map) board.update({ ...map, characters: view.characters });
+  board.setRange(turnRange(view.turn, map?.name, map?.grid, view.characters));
+  renderTurn();
   renderParty();
   renderShow();
   renderPendingRolls();
-  clockOffset = view.now * 1000 - Date.now();
-  tickTimer();
   $('#curtain').hidden = !view.tv.curtain;
   $('#curtain h1').textContent = view.game ?? '';
   follow();
 }
-
-// Chronomètre : recalculé 4 fois par seconde à partir de l'heure du serveur.
-let clockOffset = 0;
-let lastRemaining = null; // pour repérer le passage à 0 d'un compte à rebours
-let timeUpTimer = null;
-
-function tickTimer() {
-  const timer = view?.timer;
-  const box = $('#timer');
-  box.hidden = !timer;
-  if (!timer) {
-    lastRemaining = null;
-    return;
-  }
-  const t = timerState(timer, clockOffset);
-  box.querySelector('.time').textContent = formatClock(t.seconds);
-  box.querySelector('.icon').textContent = t.running || t.ended ? '⏱' : '⏸';
-  box.classList.toggle('paused', !t.running && !t.ended);
-  box.classList.toggle('urgent', t.running && !t.ended && t.remaining !== null && t.remaining <= 10);
-  box.classList.toggle('ended', t.ended);
-  // « Temps écoulé ! » seulement si on l'a vu arriver à 0 (pas en rouvrant la page après coup)
-  if (t.ended && lastRemaining > 0) {
-    const up = $('#time-up');
-    up.hidden = false;
-    up.style.animation = 'none';
-    void up.offsetWidth;
-    up.style.animation = '';
-    clearTimeout(timeUpTimer);
-    timeUpTimer = setTimeout(() => { up.hidden = true; }, 4000);
-  }
-  lastRemaining = t.remaining;
-}
-setInterval(tickTimer, 250);
 
 // Jets demandés par le MJ, en attente que le joueur lance.
 function renderPendingRolls() {
@@ -147,6 +116,7 @@ async function showRoll(r) {
   text.hidden = !outcome;
   result.querySelector('.posture-line').textContent = postureLine(r);
   result.classList.add('show');
+  critEffect(r, value);
   if (outcome) box.classList.add(outcome.cls);
   await sleep(rollQueue.length ? 3500 : die === 100 ? 6500 : 5000);
   box.classList.add('leaving');
@@ -160,13 +130,22 @@ function giftEffect(g) {
   if (!g.effect) return;
   const who = g.effect === 'soin' && g.target_id ? g.target_id : g.character_id;
   playEffect(g.effect, g.power, () => (view?.tv.curtain ? null : board.screenPos(who)));
-  if (shakes(g.effect)) {
-    const vp = $('#viewport');
-    vp.classList.remove('shake');
-    void vp.offsetWidth;
-    vp.classList.add('shake');
-    setTimeout(() => vp.classList.remove('shake'), 600);
-  }
+  shake(g.effect, $('#viewport'));
+}
+
+// Effet ponctuel du MJ : à un endroit de la carte (explosion...) ou sur tout l'écran (flash, séisme).
+function mapEffect(msg) {
+  if (view.tv.curtain) return;
+  playEffect(msg.kind, 1.6, () => (msg.x == null ? null : board.screenPoint(msg.x, msg.y)));
+  shake(msg.kind, $('#viewport'));
+}
+
+// Un perso tombe à 0 PV : l'écran rougit un instant.
+let lastHp = null; // id du perso -> PV au dernier état reçu
+function watchKnockouts() {
+  const hp = Object.fromEntries(Object.values(view.characters).filter(c => c.hp_max > 0).map(c => [c.id, c.hp]));
+  if (lastHp && !view.tv.curtain && Object.entries(hp).some(([id, v]) => v <= 0 && lastHp[id] > 0)) playEffect('ko');
+  lastHp = hp;
 }
 
 // Dons utilisés : un bandeau chacun, l'un après l'autre.
@@ -193,6 +172,17 @@ async function playGifts() {
     box.hidden = true;
   }
   showingGift = false;
+}
+
+// Réussite critique : gerbe d'étincelles dorées ; échec critique : l'écran se fissure. Elles partent
+// du nombre tiré (`node`).
+function critEffect(r, node) {
+  if (r.outcome !== 'crit_success' && r.outcome !== 'crit_fail') return;
+  const at = () => {
+    const box = node.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2, r: box.height / 2 };
+  };
+  playEffect(r.outcome === 'crit_success' ? 'or' : 'fissure', 2, at);
 }
 
 // Nom du lieu en grand, quelques secondes, à chaque changement de carte.
@@ -223,6 +213,7 @@ function renderParty() {
     const node = el('div', 'member', party);
     node.style.setProperty('--c', playerColor(view.characters, c.id));
     node.classList.toggle('down', c.hp_max > 0 && c.hp <= 0);
+    node.classList.toggle('playing', view.turn?.character_id === c.id);
     const face = el('div', 'face', node);
     if (c.portrait) face.style.backgroundImage = `url("${portraitUrl(c.portrait)}")`;
     else face.textContent = c.name.slice(0, 1).toUpperCase();
@@ -241,6 +232,24 @@ function renderParty() {
       el('i', '', bar).style.width = `${Math.max(0, Math.min(1, c[key] / max)) * 100}%`;
       el('span', '', bar).textContent = `${label} ${c[key]} / ${max}`;
     }
+  }
+}
+
+// Qui a la main : en haut à gauche, « Au tour de Durgrim », qui rebondit quand ça change.
+let turnShown = null;
+function renderTurn() {
+  const box = $('#turn');
+  const c = view.turn && view.characters[view.turn.character_id];
+  box.hidden = !c || !view.map || view.tv.curtain;
+  if (!c) return (turnShown = null);
+  box.style.setProperty('--c', playerColor(view.characters, c.id));
+  box.querySelector('b').textContent = c.name;
+  box.querySelector('small').textContent = `${view.turn.radius} case${view.turn.radius > 1 ? 's' : ''}`;
+  if (turnShown !== c.id) {
+    turnShown = c.id;
+    box.classList.remove('pop');
+    void box.offsetWidth;
+    box.classList.add('pop');
   }
 }
 

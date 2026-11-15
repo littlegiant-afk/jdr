@@ -47,7 +47,7 @@ Les images apparaissent dans l'écran MJ au bout de quelques secondes, sans red�
 
 Le panneau de gauche a trois onglets :
 
-- **Jouer** : l'écran TV (cadrage, rideau, image affichée), le chronomètre, les persos joueurs, les PNJ et les images à montrer sur la TV ;
+- **Jouer** : l'écran TV (cadrage, rideau, image affichée), l'ambiance, les messages, les persos joueurs, les PNJ et les images à montrer sur la TV ;
 - **Dés** : demander un jet aux joueurs, lancer un dé toi-même (sur la TV ou en secret), autoriser ou bloquer les lancers libres, voir les derniers résultats ;
 - **Préparer** : les réglages de la carte affichée (nom sur la TV, taille de case, « Voir comme »), la liste des cartes et la connexion des joueurs (QR code).
 
@@ -154,6 +154,7 @@ Le dossier `joueurs/fiches/` n'est pas protégé : un joueur qui connaît le nom
 |---|---|
 | `portrait` | une image du dossier `portraits/` (facultatif) |
 | `vie`, `psy` | les max des barres de PV et de psy |
+| `deplacement` | cases qu'il peut parcourir quand il a la main (6 si absent) |
 | `physique`, `social`, `mental` | en %, de 0 à 100 : la base des jets sur une stat |
 | `posture` | posture de base : `focus`, `offensive` ou `defensive` (accents et majuscules acceptés) |
 | `langues` | une liste, ou un texte séparé par des virgules |
@@ -183,11 +184,45 @@ La TV montre la carte des joueurs :
 - **Nom du lieu** : à chaque changement de carte, son nom s'affiche en grand quelques secondes (modifiable dans l'onglet Préparer).
 - **Montrer une image** : clique sur une image de la section « Images pour la TV », ou sur le bouton « TV » d'un PNJ pour afficher son portrait en grand. Reclique (ou « Retirer ») pour revenir à la carte.
 - **Rideau** : « Baisser le rideau » passe la TV et les téléphones au noir, avec le nom de la partie, le temps de préparer la suite. Les joueurs ne peuvent plus bouger leur token, mais gardent l'accès à leur fiche (bouton « Ma fiche »).
-- **Bloquer les déplacements** : les joueurs voient toujours la carte, mais ne peuvent plus bouger leur token (pratique en combat, ou pendant une explication). Un bandeau le leur indique sur leur téléphone. Toi, tu déplaces tout normalement. Les portes et le ping restent utilisables. Le serveur refuse le déplacement même si un joueur bidouille son navigateur.
+- **Bloquer les déplacements** : les joueurs voient toujours la carte, mais ne peuvent plus bouger leur token, même celui qui a la main (pendant une explication, par exemple). Un bandeau le leur indique sur leur téléphone. Toi, tu déplaces tout normalement. Les portes et le ping restent utilisables. Le serveur refuse le déplacement même si un joueur bidouille son navigateur.
 
-- **Chronomètre** (bloc « Chronomètre » de l'onglet Jouer) : un compte à rebours (tu fixes la durée) ou un chrono qui part de 0. Il s'affiche en haut à gauche de la TV, et seulement sur la TV et ton écran : les téléphones ne le reçoivent pas. Tu peux le mettre en pause, le remettre au début, ajouter ou retirer du temps à un compte à rebours, et le retirer de la TV. Dans les 10 dernières secondes, il passe en rouge et pulse ; à 0, la TV affiche « Temps écoulé ! » quelques secondes, puis le cadran reste sur 0:00 jusqu'à ce que tu le retires. Le bandeau en haut de ta carte affiche aussi le temps, avec un bouton pause, quel que soit l'onglet ouvert.
 
 Le rideau et le blocage sont rappelés dans le bandeau en haut de ta carte, avec un bouton pour les annuler.
+
+### Ambiance, décors et effets
+
+**Ambiance** (onglet Jouer, section « Ambiance ») : elle s'applique à la carte affichée sur ton écran, et chaque carte garde la sienne. Changer la carte des joueurs change donc l'ambiance toute seule.
+
+- **Météo** : pluie, orage (avec des éclairs de temps en temps), neige, brume, vent (feuilles et bourrasques), cendres (avec des braises), lucioles. Avec trois forces : faible, moyenne, forte.
+- **Lumière** : jour, crépuscule, nuit, souterrain (bords de l'écran très sombres).
+- **Teinte** de toute la scène : rouge sang, vert poison, doré, bleu glacé. **Vacillante** : une lumière chaude qui tremble, comme à la lueur des torches.
+- **Ambiances toutes prêtes**, d'un clic : Dégagé, Taverne, Crypte, Tempête en mer, Forêt de nuit, Volcan. « Enregistrer » garde l'ambiance de la carte sous un nom, pour la remettre ailleurs d'un clic ; × l'oublie.
+
+La TV montre tout. Les téléphones aussi, avec bien moins de particules pour ménager les batteries. Ton écran montre la lumière atténuée, pour que tu voies toujours bien ta carte.
+
+**Décors animés** (outil 🔥 à gauche de la carte, raccourci D) : choisis un décor et sa taille (son rayon en cases), puis clique sur la carte. Chaque clic en pose un. Au choix : feu de camp, torche, incendie (une zone de flammes), fumée, brume, portail, poison ou acide, runes, eau. Ils sont dessinés sous les tokens et sous le brouillard : les joueurs ne voient pas un décor tant que sa zone n'est pas révélée. Avec l'outil ✋, clique sur l'icône d'un décor pour le déplacer, changer son type ou sa taille, le dupliquer ou le cacher aux joueurs (« Poser caché aux joueurs » le pose directement caché : un portail qui s'ouvrira plus tard, par exemple).
+
+**Effets sur la carte** (section « Ambiance ») : explosion, éboulement, éclair et apparition (un nuage de fumée) se déclenchent là où tu cliques sur la carte, après avoir choisi l'effet (Échap pour annuler). Flash et séisme couvrent tout l'écran, tout de suite. L'explosion, l'éboulement, l'éclair et le séisme font trembler la carte. Les joueurs ne voient pas un effet dans le brouillard. Pour une embuscade, la fiche d'un token caché a un bouton **« 💨 Révéler avec fumée »** : le monstre apparaît aux joueurs dans un « pouf » de fumée.
+
+**Réactions automatiques** :
+
+- un perso tombe à 0 PV : l'écran de la TV rougit un instant, et son token s'assombrit sur tous les écrans ;
+- un perso (ou un PNJ, chez toi) à 25 % de ses PV ou moins : son token pulse en rouge ; sur le téléphone du joueur, les bords de l'écran pulsent en rouge tant qu'il est en danger (plus fort à 0 PV) ;
+- réussite critique : une gerbe d'étincelles dorées jaillit du résultat, sur la TV et sur le téléphone ; échec critique : l'écran se fissure un instant.
+
+### Tour de jeu : qui peut bouger
+
+Un seul joueur bouge à la fois : celui à qui tu as donné la main. Personne d'autre ne peut déplacer son token (le serveur le refuse, même si un joueur bidouille son navigateur). Tes PNJ, tu les déplaces toujours librement.
+
+- Dans la liste « Persos joueurs », **✋** donne la main à un perso. Il repart de sa position actuelle et peut s'en éloigner de son **déplacement** (6 cases par défaut), dans un cercle autour de ce point de départ. Il peut aller et venir dans ce cercle, mais pas en sortir. Les murs et le brouillard l'arrêtent comme d'habitude. Re-cliquer ✋ sur lui (ou « Reprendre la main ») : plus personne ne bouge.
+- Le cadre au-dessus de la liste rappelle qui joue, et le champ « cases » change son rayon pour ce tour seulement (ralenti, sprint...).
+- Le déplacement de chaque perso se règle dans sa fiche (« Déplacement en cases »), ou avec un champ `"deplacement"` dans son JSON.
+- Le cercle s'affiche sur la carte, sur tous les écrans. La TV annonce « ✋ Au tour de Durgrim » en haut à gauche, et met sa carte en avant dans le bandeau du groupe. Le téléphone du joueur vibre et affiche « À toi de jouer ! ». Les autres voient « Au tour de Durgrim », et un message s'ils touchent leur token.
+- Quand tu montres une autre carte aux joueurs, personne n'a plus la main. Si le perso qui a la main n'est pas encore sur la carte, son tour commence là où tu poses son token.
+
+### Messages secrets
+
+Dans l'onglet Jouer, section « Messages secrets » : choisis un perso, écris, « Envoyer » (ou Ctrl+Entrée). Seul le téléphone de ce joueur le reçoit : il vibre, et le message s'affiche par-dessus la carte. « Répondre » permet au joueur de t'écrire en secret ; sa réponse s'affiche en bas de ta carte, et un compteur ✉ apparaît sur l'onglet Jouer et sur le nom du joueur tant que tu ne l'as pas lue. Le bouton « ✉ Messages » du téléphone garde toute la conversation, avec un compteur des messages non lus. Un joueur absent au moment de l'envoi trouve le message en se connectant. Les messages sont gardés dans la sauvegarde (les 500 derniers).
 
 ### Ping
 

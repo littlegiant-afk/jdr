@@ -5,6 +5,8 @@
 import { el, svg, throttle, portraitUrl, POSTURES } from './common.js';
 import { FogArea } from './fog.js';
 import { Walls, blocksMove, blocksSight, isOpening, reachThrough, wallMargin } from './sight.js';
+import { DECOR, DecorLayer } from './decor.js';
+import { Ambiance } from './ambiance.js';
 
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 
@@ -39,6 +41,8 @@ export class Board {
    *   isMine(t)     token à mettre en valeur (le perso du joueur)
    *   blockFog      les tokens déplacés ici s'arrêtent au bord du brouillard, et devant les murs
    *                 si la vision est active sur la carte
+   *   lite          téléphone : décors et météo avec bien moins de particules
+   *   limit(t)      cercle où le token peut aller ({ x, y, r } en pixels de la carte : son tour de jeu), ou null
    *   onMove(kind, id, x, y, final)   un token ou une note a été déplacé
    *   onSelect(kind, id, pt, event)   clic sur un token, une note, une icône de porte (kind = 'door'),
    *                                   ou le fond (kind = null) ; pt = point cliqué sur la carte
@@ -62,6 +66,7 @@ export class Board {
     this.npcs = {}; // fiches des PNJ (écran MJ seulement)
     this.tokens = {};
     this.notes = {};
+    this.decors = {}; // décors animés de la carte (voir decor.js)
     this.fogArea = null; // zones révélées, si le brouillard est actif
     this.vision = false; // murs et vision actifs sur cette carte
     this.wallList = [];
@@ -89,6 +94,11 @@ export class Board {
     this.world.hidden = true;
     this.img = el('img', 'map-image', this.world);
     this.img.draggable = false;
+    this.decorLayer = new DecorLayer(this, { lite: !!options.lite }); // juste au-dessus de l'image
+    // Cercle de déplacement du perso qui a la main, sous les tokens.
+    this.rangeEl = el('div', 'move-range');
+    this.rangeEl.hidden = true;
+    this.decorLayer.canvas.after(this.rangeEl);
 
     // Les PNJ/monstres sont sous le brouillard, les persos des joueurs au-dessus :
     // un joueur voit toujours son token, mais pas un monstre resté dans le noir.
@@ -115,6 +125,8 @@ export class Board {
     if (options.gm) this.world.append(this.doorLayer);
     this.overlay = svg('svg', { class: 'layer' }, this.world); // aperçus des outils du MJ
     this.pingLayer = el('div', 'layer', this.world);
+    // Lumière et météo, par-dessus la carte (atténuées chez le MJ, pour qu'il voie bien sa carte).
+    this.ambiance = new Ambiance(viewport, { lite: !!options.lite, soft: !!options.gm });
 
     viewport.addEventListener('pointerdown', e => this.onDown(e));
     viewport.addEventListener('pointermove', e => this.onPointerMove(e));
@@ -123,7 +135,7 @@ export class Board {
     viewport.addEventListener('wheel', e => this.onWheel(e), { passive: false });
     viewport.addEventListener('contextmenu', e => e.preventDefault());
     viewport.addEventListener('dblclick', e => {
-      if (!this.tool && !e.target.closest('.token, .note')) this.fit();
+      if (!this.tool && !e.target.closest('.token, .note, .decor')) this.fit();
     });
   }
 
@@ -134,7 +146,11 @@ export class Board {
     this.mapName = name;
     this.size = null;
     this.world.hidden = true;
-    if (!name) return;
+    if (!name) {
+      this.ambiance.set(null);
+      this.decorLayer.set({});
+      return;
+    }
     this.img.onload = () => {
       if (this.mapName !== name) return;
       const w = this.img.naturalWidth, h = this.img.naturalHeight;
@@ -155,8 +171,11 @@ export class Board {
     this.img.src = `/maps/${encodeURIComponent(name)}`;
   }
 
-  update({ grid, fog, tokens = {}, notes = {}, characters = {}, npcs = {}, vision = false, walls = [] }) {
+  update({ grid, fog, tokens = {}, notes = {}, characters = {}, npcs = {}, vision = false, walls = [], decor = {}, ambiance = null }) {
     this.grid = grid;
+    this.decors = decor;
+    this.decorLayer.set(decor);
+    this.ambiance.set(ambiance);
     this.characters = characters;
     this.npcs = npcs;
     this.tokens = tokens;
@@ -200,6 +219,7 @@ export class Board {
   item(key) {
     const [kind, id] = key.split(':');
     if (kind === 'wall') return this.wallList.find(w => w.id === id);
+    if (kind === 'decor') return this.decors[id];
     return kind === 'token' ? this.tokens[id] : this.notes[id];
   }
 
@@ -237,12 +257,18 @@ export class Board {
   // Position la plus proche de (x, y) que le token peut atteindre depuis sa place actuelle
   // sans traverser de mur ni que son centre entre dans le brouillard.
   constrain(token, x, y) {
-    if (!this.opt.blockFog) return { x, y };
+    const limit = this.opt.limit?.(token);
+    if (!this.opt.blockFog && !limit) return { x, y };
     const half = token.size * this.grid.size / 2;
     const ax = token.x + half, ay = token.y + half;
     let pt = { x: x + half, y: y + half };
+    // Son tour : il reste dans son cercle de déplacement (comme within_turn dans server.py).
+    if (limit) {
+      const dx = pt.x - limit.x, dy = pt.y - limit.y, d = Math.hypot(dx, dy);
+      if (d > limit.r) pt = { x: limit.x + dx * limit.r / d, y: limit.y + dy * limit.r / d };
+    }
     if (this.blockWalls()) pt = this.moveWalls.stop(ax, ay, pt.x, pt.y, wallMargin(this.grid.size)) ?? pt;
-    if (this.fogArea) pt = this.fogArea.walk(ax, ay, pt.x, pt.y, Math.max(2, this.grid.size / 10));
+    if (this.opt.blockFog && this.fogArea) pt = this.fogArea.walk(ax, ay, pt.x, pt.y, Math.max(2, this.grid.size / 10));
     if (pt.x === x + half && pt.y === y + half) return { x, y }; // arrivé au bout, sans arrondi
     return { x: pt.x - half, y: pt.y - half };
   }
@@ -445,6 +471,12 @@ export class Board {
       seen.add(key);
       this.renderNote(key, n);
     }
+    // Poignées des décors : chez le MJ seulement, pour les sélectionner et les déplacer.
+    for (const d of this.opt.gm ? Object.values(this.decors) : []) {
+      const key = `decor:${d.id}`;
+      seen.add(key);
+      this.renderDecorHandle(key, d);
+    }
     for (const [key, node] of this.elements) {
       if (!seen.has(key)) {
         node.remove();
@@ -504,6 +536,11 @@ export class Board {
     this.renderMod(node.children[3], !!owner.advantage);
     this.renderMod(node.children[4], !!owner.disadvantage);
     node.classList.toggle('hidden-token', !!t.hidden);
+    // PV (ceux d'un perso, ou d'un PNJ chez le MJ) : à terre, ou en danger (25 % ou moins).
+    const life = this.owner(t);
+    const down = life.hp_max > 0 && life.hp <= 0;
+    node.classList.toggle('down', down);
+    node.classList.toggle('danger', !down && life.hp_max > 0 && life.hp / life.hp_max <= 0.25);
     node.classList.toggle('pc', !!t.character_id);
     node.classList.toggle('mine', !!this.opt.isMine?.(t));
     node.classList.toggle('draggable', !!this.opt.canDrag?.(t));
@@ -554,6 +591,16 @@ export class Board {
     badge.classList.add(on ? 'pop' : 'burst');
     // Classe retirée après l'animation : sinon elle rejouerait quand le token change de calque.
     badge.timer = setTimeout(() => { badge.hidden = !on; badge.classList.remove('pop', 'burst'); }, 700);
+  }
+
+  renderDecorHandle(key, d) {
+    const node = this.element(key, 'decor', () => {});
+    this.noteLayer.append(node);
+    node.style.setProperty('--u', this.grid.size);
+    if (this.dragKey !== key) this.place(node, d.x, d.y);
+    node.textContent = DECOR[d.kind]?.icon ?? '?';
+    node.title = `${DECOR[d.kind]?.label ?? d.kind}${d.hidden ? ' (caché aux joueurs)' : ''}`;
+    node.classList.toggle('hidden-decor', !!d.hidden);
   }
 
   renderNote(key, n) {
@@ -638,6 +685,25 @@ export class Board {
     return { x: r.left + this.tx + (t.x + half) * this.scale, y: r.top + this.ty + (t.y + half) * this.scale, r: half * this.scale };
   }
 
+  // Cercle de déplacement du perso qui a la main : { x, y, r } en pixels de la carte, sa couleur et
+  // son nom ; null pour l'effacer.
+  setRange(range) {
+    const node = this.rangeEl;
+    node.hidden = !range;
+    if (!range) return;
+    Object.assign(node.style, { left: `${range.x - range.r}px`, top: `${range.y - range.r}px`, width: `${2 * range.r}px`, height: `${2 * range.r}px` });
+    node.style.setProperty('--c', range.color);
+    node.style.setProperty('--u', this.grid.size);
+  }
+
+  // Point de la carte à l'écran (pixels de la fenêtre), avec le rayon d'une demi-case : sert aux
+  // effets ponctuels du MJ (explosion...).
+  screenPoint(x, y) {
+    if (!this.size) return null;
+    const r = this.rect();
+    return { x: r.left + this.tx + x * this.scale, y: r.top + this.ty + y * this.scale, r: this.grid.size * this.scale / 2 };
+  }
+
   // Zone de l'image visible à l'écran.
   visibleBox() {
     const r = this.rect();
@@ -720,14 +786,14 @@ export class Board {
     }
 
     // Un outil actif (brouillard, note) a la priorité sur les tokens.
-    const target = e.button === 0 && e.target.closest('.token, .note, .door');
+    const target = e.button === 0 && e.target.closest('.token, .note, .decor, .door');
     if (this.tool && e.button === 0) {
       p.mode = 'tool';
       this.tool.down(this.toImage(e), e);
     } else if (target) {
       p.key = target.dataset.key;
       const item = p.key.startsWith('door:') ? null : this.item(p.key); // une porte se touche, ne se déplace pas
-      const draggable = item && (p.key.startsWith('note:') ? this.opt.gm : this.opt.canDrag?.(item));
+      const draggable = item && (p.key.startsWith('note:') || p.key.startsWith('decor:') ? this.opt.gm : this.opt.canDrag?.(item));
       if (item && draggable) {
         p.mode = 'drag';
         p.start = { x: item.x, y: item.y };

@@ -88,6 +88,23 @@ OPENING_FACTOR = 3  # même valeur que OPENING_FACTOR dans static/sight.js
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 PARTY = "*groupe*"  # vue de la TV : ce que voit l'ensemble des persos
 PING_INTERVAL = 0.3  # secondes minimum entre deux pings d'un même écran
+MOVE_DEFAULT = 3  # déplacement d'un nouveau perso, en cases (rayon autour de sa position de départ)
+MOVE_MAX = 99
+MESSAGE_LIMIT = 500  # messages gardés dans la partie (les plus anciens partent)
+MESSAGE_LENGTH = 1000
+# Ambiance d'une carte (voir static/ambiance.js) : météo, lumière, teinte de scène.
+WEATHERS = (None, "pluie", "orage", "neige", "brume", "vent", "cendres", "lucioles")
+LIGHTS = ("jour", "crepuscule", "nuit", "souterrain")
+TINTS = (None, "sang", "poison", "or", "glace")
+PRESET_LIMIT = 50  # ambiances enregistrées par le MJ
+# Décors animés posés sur une carte (voir static/decor.js), et leur taille en cases (rayon).
+DECOR_KINDS = ("feu", "torche", "incendie", "fumee", "brume", "portail", "poison", "runes", "eau")
+DECOR_SIZE = (0.25, 8)
+DECOR_LIMIT = 300  # décors par carte
+# Effets ponctuels que le MJ déclenche (voir static/effects.js) : à un endroit de la carte, ou
+# sur tout l'écran (flash, seisme).
+FX_KINDS = ("explosion", "eboulement", "foudre", "apparition", "flash", "seisme")
+FX_SCREEN = ("flash", "seisme")
 
 log = logging.getLogger("jdr")
 
@@ -114,10 +131,17 @@ def list_images(folder, exts=IMAGE_EXTS):
 def new_game_state():
     # frozen : le MJ a bloqué les déplacements des joueurs
     # rolls : jets demandés par le MJ, en attente que le joueur lance les dés
-    # timer : chronomètre de la TV (None : pas de chrono), visible seulement sur la TV et l'écran MJ
     # free_dice : les joueurs peuvent lancer des dés librement depuis leur téléphone
+    # presets : ambiances enregistrées par le MJ, id -> {"id", "name", "ambiance"}
     return {"active_map": None, "show_qr": True, "frozen": False, "characters": {}, "npcs": {}, "maps": {},
-            "tv": new_tv_state(), "rolls": {}, "timer": None, "free_dice": True}
+            "tv": new_tv_state(), "rolls": {}, "free_dice": True, "presets": {},
+            # turn : le perso qui a la main, seul à pouvoir bouger, dans un cercle de `radius` cases autour
+            # de (x, y), le centre de son token quand il a reçu la main (None tant qu'il n'est pas posé).
+            # None : personne n'a la main, aucun joueur ne bouge.
+            "turn": None,
+            # messages : secrets du MJ à un joueur, et ses réponses ({"id", "character_id", "from": "gm" ou
+            # "player", "text", "time"}), du plus ancien au plus récent
+            "messages": []}
 
 
 def new_tv_state():
@@ -148,7 +172,47 @@ def new_map_state():
         "walls": [],  # [{"id", "kind", "points": [[x, y], ...], "open", "locked"}] : voir WALL_KINDS
         "tokens": {},
         "notes": {},
+        "ambiance": new_ambiance(),
+        "decor": {},  # id -> {"id", "kind", "x", "y", "size", "hidden"} (voir DECOR_KINDS)
     }
+
+
+def new_ambiance():
+    # weather : météo (None : aucune), intensity : 1 à 3, light : heure du jour, tint : teinte
+    # de la scène (None : aucune), flicker : lumière vacillante (torches)
+    return {"weather": None, "intensity": 2, "light": "jour", "tint": None, "flicker": False}
+
+
+def ambiance_fields(target, fields):
+    """Applique à `target` (ambiance d'une carte) les champs reçus, vérifiés."""
+    for key, value in fields.items():
+        if key == "weather":
+            if value not in WEATHERS:
+                raise ValueError(f"météo inconnue : {value!r}")
+            target["weather"] = value
+        elif key == "intensity":
+            target["intensity"] = count(value, 1, 3)
+        elif key == "light":
+            if value not in LIGHTS:
+                raise ValueError(f"lumière inconnue : {value!r}")
+            target["light"] = value
+        elif key == "tint":
+            if value not in TINTS:
+                raise ValueError(f"teinte inconnue : {value!r}")
+            target["tint"] = value
+        elif key == "flicker":
+            target["flicker"] = bool(value)
+    return target
+
+
+def decor_kind(value):
+    if value not in DECOR_KINDS:
+        raise ValueError(f"décor inconnu : {value!r}")
+    return value
+
+
+def decor_size(value):
+    return round(max(DECOR_SIZE[0], min(DECOR_SIZE[1], num(value))), 2)
 
 
 # Validation des messages reçus : toute valeur invalide lève ValueError/KeyError/TypeError,
@@ -202,6 +266,7 @@ def new_character(cid, name, portrait):
         # Au plus un avantage (+10 %, le joueur choisit quand) et un désavantage (-10 %, le MJ choisit
         # quand), donnés par le MJ et perdus une fois utilisés.
         "advantage": False, "disadvantage": False,
+        "move": MOVE_DEFAULT,  # cases qu'il peut parcourir quand il a la main (rayon autour de son départ)
     }
 
 
@@ -417,6 +482,7 @@ def parse_profile(data):
         "race": sheet_text(data.get("race"), 120, "race"),
         "portrait": sheet_text(data.get("portrait"), 200, "portrait") or None,
         "niveau": score("niveau", 99),
+        "deplacement": score("deplacement", MOVE_MAX),
         "vie": score("vie", STAT_LIMIT),
         "psy": score("psy", STAT_LIMIT),
         **{key: score(key, 100) for key in SCORES},
@@ -708,6 +774,7 @@ class Game:
         if sid == self.save_id:
             return
         state = {**new_game_state(), **self.read_save(sid)["state"]}
+        state.pop("timer", None)  # le chronomètre n'existe plus
         self.save()  # on range d'abord la partie en cours
         # Parties créées avec une version plus ancienne : on complète ce qui manque.
         for key, default in new_tv_state().items():
@@ -828,6 +895,8 @@ class Game:
                         set_max(character, stat, profile[key])
                 if first and profile["posture"]:
                     character["posture"] = profile["posture"]
+                if profile["deplacement"] is not None:
+                    character["move"] = profile["deplacement"]
         if profile and self.add_sheet_items(character, profile):
             changed = True
         return changed
@@ -900,6 +969,9 @@ class Game:
             "tv": state["tv"],
             "frozen": state["frozen"],
             "free_dice": state["free_dice"],
+            "turn": state["turn"],  # qui a la main (le seul joueur qui peut bouger), et son cercle
+            # Messages secrets : un téléphone ne reçoit que ceux de son perso (la TV, aucun).
+            "messages": [m for m in state["messages"] if m["character_id"] == own] if own else [],
             # Jets en attente : le % n'est envoyé que si le MJ le montre.
             "rolls": [
                 {"id": r["id"], "character_id": r["character_id"], "label": r["label"],
@@ -929,6 +1001,9 @@ class Game:
                 "vision": vision,
                 "walls": m["walls"] if vision else [],
                 "tokens": {t["id"]: self.public_token(t) for t in tokens},
+                "ambiance": m["ambiance"],
+                # Décors : ni ceux que le MJ cache, ni ceux encore dans le brouillard.
+                "decor": {d["id"]: d for d in m["decor"].values() if not d["hidden"] and self.revealed(name, d["x"], d["y"])},
             }
         return view
 
@@ -954,7 +1029,6 @@ class Game:
             "files": self.files,
             "player_url": self.player_url,
             "recent_rolls": self.recent_rolls,
-            "now": time.time(),  # pour que l'écran recale le chrono sur l'heure du serveur
         }
 
     def view_for(self, client):
@@ -963,8 +1037,6 @@ class Game:
         if client["role"] == "player":
             return self.player_view(client["character_id"], sighted=True, viewer=client["character_id"])
         view = self.player_view(sighted=True, viewer=PARTY)
-        # Le chrono n'est montré que sur la TV (et l'écran MJ), jamais sur les téléphones.
-        view["timer"] = self.state["timer"] if self.state else None
         view["now"] = time.time()
         return view
 
@@ -1003,8 +1075,16 @@ class Game:
             pending = self.state["rolls"].get(msg["id"])
             if pending and (client["role"] == "gm" or (client["role"] == "player" and client["character_id"] == pending["character_id"])):
                 await self.roll(pending, use_advantage=bool(msg.get("use_advantage")))
+        elif kind == "reply" and client["role"] == "player":
+            # Le joueur répond au MJ (seuls le MJ et son propre téléphone le voient).
+            if client["character_id"] in self.state["characters"]:
+                self.add_message(client["character_id"], "player", msg["text"])
+                self.schedule_save()
+                await self.broadcast_state()
         elif kind == "free_roll" and client["role"] == "player":
             await self.free_roll(ws, client, msg)
+        elif kind == "fx" and client["role"] == "gm":
+            await self.fx(msg)
         elif kind == "gm_roll" and client["role"] == "gm":
             await self.gm_roll(msg)
         elif kind == "door" and client["role"] == "player":
@@ -1040,14 +1120,18 @@ class Game:
             mine = token["character_id"] is not None and token["character_id"] == client["character_id"]
             if client["role"] != "player" or not visible or not mine:
                 return
-            if self.state["frozen"] or self.state["tv"]["curtain"]:
-                # Déplacements bloqués par le MJ : le token du joueur revient à sa vraie place.
+            turn = self.state["turn"]
+            playing = turn and turn["character_id"] == token["character_id"] and turn["map"] == name and turn["x"] is not None
+            if self.state["frozen"] or self.state["tv"]["curtain"] or not playing:
+                # Déplacements bloqués par le MJ, ou ce n'est pas son tour : le token revient à sa place.
                 await self.send(ws, json.dumps({"type": "move", "map": name, "id": token["id"], "x": token["x"], "y": token["y"]}))
                 return
         x, y = num(msg["x"]), num(msg["y"])
         corrected = False
         if client["role"] == "player":
+            x, y, limited = self.within_turn(name, token, x, y)
             x, y, corrected = self.reachable(name, token, x, y)
+            corrected = corrected or limited
         token["x"], token["y"] = x, y
         self.schedule_save()
         update = json.dumps({"type": "move", "map": name, "id": token["id"], "x": token["x"], "y": token["y"]})
@@ -1140,6 +1224,21 @@ class Game:
         full = json.dumps(result, ensure_ascii=False)
         await asyncio.gather(*(self.send(ws, full if c["role"] == "gm" else public) for ws, c in list(self.clients.items())))
 
+    async def fx(self, msg):
+        """Effet ponctuel déclenché par le MJ : à un endroit de la carte (explosion...) ou sur tout
+        l'écran (flash, séisme). Les joueurs et la TV ne le voient que sur leur carte, et pas
+        dans le brouillard ; le MJ le voit toujours."""
+        effect = msg["kind"]
+        if effect not in FX_KINDS:
+            raise ValueError(f"effet inconnu : {effect!r}")
+        name = msg["map"]
+        self.map_state(name)
+        screen = effect in FX_SCREEN
+        x, y = (None, None) if screen else (num(msg["x"]), num(msg["y"]))
+        payload = json.dumps({"type": "fx", "kind": effect, "map": name, "x": x, "y": y})
+        public = name == self.state["active_map"] and (screen or self.revealed(name, x, y))
+        await asyncio.gather(*(self.send(ws, payload) for ws, c in list(self.clients.items()) if c["role"] == "gm" or public))
+
     async def free_roll(self, ws, client, msg):
         """Un joueur lance un dé librement (si le MJ le permet), au plus un toutes les 5 secondes."""
         character = self.state["characters"].get(client["character_id"])
@@ -1196,6 +1295,27 @@ class Game:
         door["open"] = not door["open"]
         return True
 
+    def within_turn(self, name, token, x, y):
+        """Ramène le centre du token dans le cercle de déplacement du tour. Renvoie (x, y, ramené ?).
+        Comme Board.constrain dans board.js."""
+        turn, grid = self.state["turn"], self.state["maps"][name]["grid"]["size"]
+        half = token["size"] * grid / 2
+        dx, dy = x + half - turn["x"], y + half - turn["y"]
+        dist, reach = math.hypot(dx, dy), turn["radius"] * grid
+        if dist <= reach:
+            return x, y, False
+        k = reach / dist
+        return round(turn["x"] + dx * k - half, 2), round(turn["y"] + dy * k - half, 2), True
+
+    def turn_origin(self, cid):
+        """Centre du token du perso sur la carte des joueurs, ou (None, None) s'il n'y est pas."""
+        name = self.state["active_map"]
+        token = self.viewer_token(name, cid) if name in self.state["maps"] else None
+        if token is None:
+            return None, None
+        half = token["size"] * self.state["maps"][name]["grid"]["size"] / 2
+        return round(token["x"] + half, 2), round(token["y"] + half, 2)
+
     def reachable(self, name, token, x, y):
         """Arrête le déplacement d'un joueur devant un mur (si la vision est active) et au bord
         du brouillard. Renvoie (x, y, corrigé ?)."""
@@ -1222,6 +1342,10 @@ class Game:
         self._fog_areas.clear()
         self._walls.clear()
         self._seen.clear()
+
+    def revealed(self, name, x, y):
+        """Le point (x, y) de la carte est-il visible des joueurs (hors du brouillard) ?"""
+        return not self.state["maps"][name]["fog"]["enabled"] or self.fog_area(name).is_revealed(x, y)
 
     def fog_area(self, name):
         area = self._fog_areas.get(name)
@@ -1420,7 +1544,39 @@ class Game:
         name = msg["map"]
         if name is not None:
             self.map_state(name)
+        if name != self.state["active_map"]:
+            self.state["turn"] = None  # nouvelle carte : personne n'a la main
         self.state["active_map"] = name
+
+    def op_turn(self, msg):
+        """Le MJ donne la main à un perso (None : la reprend). Il repart de sa position actuelle, avec
+        son déplacement (ou `radius` cases, pour ce tour seulement)."""
+        cid = msg.get("character_id")
+        if cid is None:
+            self.state["turn"] = None
+            return
+        character = self.state["characters"][cid]
+        x, y = self.turn_origin(cid)
+        self.state["turn"] = {"character_id": cid, "map": self.state["active_map"], "x": x, "y": y,
+                              "radius": count(msg.get("radius", character["move"]), 0, MOVE_MAX)}
+
+    def op_turn_radius(self, msg):
+        if self.state["turn"]:
+            self.state["turn"]["radius"] = count(msg["radius"], 0, MOVE_MAX)
+
+    def add_message(self, cid, author, words):
+        words = text(words, MESSAGE_LENGTH).strip()
+        if not words:
+            raise ValueError("message vide")
+        if cid not in self.state["characters"]:
+            raise ValueError(f"personnage inconnu : {cid!r}")
+        messages = self.state["messages"]
+        messages.append({"id": secrets.token_hex(6), "character_id": cid, "from": author, "text": words, "time": time.time()})
+        del messages[:-MESSAGE_LIMIT]
+
+    def op_message(self, msg):
+        """Message secret du MJ à un joueur : seul le téléphone de ce perso le reçoit."""
+        self.add_message(msg["character_id"], "gm", msg["text"])
 
     def op_set_show_qr(self, msg):
         self.state["show_qr"] = bool(msg["value"])
@@ -1435,31 +1591,6 @@ class Game:
 
     def op_freeze(self, msg):
         self.state["frozen"] = bool(msg["value"])
-
-    def op_timer(self, msg):
-        """Chronomètre : compte à rebours (mode "down", `duration` en secondes) ou chrono qui monte
-        ("up"). `elapsed` : secondes déjà écoulées avant `started_at` (None : en pause)."""
-        action, timer, now = msg["action"], self.state["timer"], time.time()
-        if action == "start":
-            down = msg["mode"] == "down"
-            self.state["timer"] = {
-                "mode": "down" if down else "up",
-                "duration": count(msg["duration"], 1, 24 * 3600) if down else 0,
-                "elapsed": 0.0, "started_at": now,
-            }
-        elif timer is None:
-            return
-        elif action == "pause" and timer["started_at"] is not None:
-            timer["elapsed"] += now - timer["started_at"]
-            timer["started_at"] = None
-        elif action == "resume" and timer["started_at"] is None:
-            timer["started_at"] = now
-        elif action == "reset":
-            timer["elapsed"], timer["started_at"] = 0.0, None
-        elif action == "add" and timer["mode"] == "down":
-            timer["duration"] = max(1, timer["duration"] + count(msg["seconds"], -24 * 3600, 24 * 3600))
-        elif action == "clear":
-            self.state["timer"] = None
 
     def op_tv(self, msg):
         tv = self.state["tv"]
@@ -1580,6 +1711,10 @@ class Game:
                 token["posture"] = posture_name(t.get("posture", "focus"))
                 token["posture_visible"] = bool(t.get("posture_visible", True))
         m["tokens"][token["id"]] = token
+        # Le perso qui a la main n'était pas encore sur la carte : son tour part d'ici.
+        turn = self.state["turn"]
+        if cid and turn and turn["character_id"] == cid and turn["map"] == msg["map"] and turn["x"] is None:
+            turn["x"], turn["y"] = self.turn_origin(cid)
 
     def op_token_update(self, msg):
         token = self.map_state(msg["map"])["tokens"][msg["id"]]
@@ -1625,6 +1760,51 @@ class Game:
     def op_note_remove(self, msg):
         self.map_state(msg["map"])["notes"].pop(msg["id"], None)
 
+    # Ambiance et décors d'une carte
+
+    def op_ambiance(self, msg):
+        ambiance_fields(self.map_state(msg["map"])["ambiance"], msg["fields"])
+
+    def op_preset_save(self, msg):
+        """Enregistre une ambiance sous un nom (celle d'un même nom est remplacée)."""
+        p = msg["preset"]
+        name = text(p["name"], 40).strip()
+        if not name:
+            raise ValueError("ambiance sans nom")
+        presets = self.state["presets"]
+        same = next((q for q in presets.values() if q["name"].lower() == name.lower()), None)
+        if same is None and len(presets) >= PRESET_LIMIT:
+            raise ValueError("trop d'ambiances enregistrées")
+        pid = same["id"] if same else ident(p["id"])
+        presets[pid] = {"id": pid, "name": name, "ambiance": ambiance_fields(new_ambiance(), p["ambiance"])}
+
+    def op_preset_remove(self, msg):
+        self.state["presets"].pop(msg["id"], None)
+
+    def op_decor_add(self, msg):
+        m = self.map_state(msg["map"])
+        if len(m["decor"]) >= DECOR_LIMIT:
+            raise ValueError("trop de décors sur cette carte")
+        d = msg["decor"]
+        did = ident(d["id"])
+        m["decor"][did] = {"id": did, "kind": decor_kind(d["kind"]), "x": num(d["x"]), "y": num(d["y"]),
+                           "size": decor_size(d.get("size", 1)), "hidden": bool(d.get("hidden", False))}
+
+    def op_decor_update(self, msg):
+        decor = self.map_state(msg["map"])["decor"][msg["id"]]
+        for key, value in msg["fields"].items():
+            if key == "kind":
+                decor["kind"] = decor_kind(value)
+            elif key in ("x", "y"):
+                decor[key] = num(value)
+            elif key == "size":
+                decor["size"] = decor_size(value)
+            elif key == "hidden":
+                decor["hidden"] = bool(value)
+
+    def op_decor_remove(self, msg):
+        self.map_state(msg["map"])["decor"].pop(msg["id"], None)
+
     def sheet_id(self, value):
         if value is not None and not any(s["id"] == value for s in self.files["sheets"]):
             raise ValueError(f"fiche inconnue : {value!r}")
@@ -1653,6 +1833,8 @@ class Game:
                 character["portrait"] = None if value is None else text(value, 200)
             elif key == "vision":
                 character["vision"] = count(value, 0, VISION_MAX)
+            elif key == "move":
+                character["move"] = count(value, 0, MOVE_MAX)
             elif key in ("advantage", "disadvantage"):
                 character[key] = bool(value)
             elif key == "sheet":
@@ -1670,6 +1852,9 @@ class Game:
             if client["character_id"] == cid:
                 client["character_id"] = None
         self.state["rolls"] = {i: r for i, r in self.state["rolls"].items() if r["character_id"] != cid}
+        self.state["messages"] = [m for m in self.state["messages"] if m["character_id"] != cid]
+        if (self.state["turn"] or {}).get("character_id") == cid:
+            self.state["turn"] = None
 
     def op_roll_request(self, msg):
         """Le MJ demande un jet à un ou plusieurs persos : chacun reçoit le sien sur son téléphone."""

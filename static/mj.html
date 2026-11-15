@@ -45,6 +45,25 @@
     .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
     .list li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--panel-2); cursor: pointer; }
     .list li.current { outline: 2px solid var(--select); }
+    .list li.playing { box-shadow: inset 3px 0 0 var(--c); background: color-mix(in srgb, var(--c) 18%, var(--panel-2)); }
+    .list li .turn.on { background: var(--c); border-color: var(--c); color: #111; font-weight: 700; }
+    .turn-box { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; padding: 6px 8px; border-radius: 8px; border: 1px dashed var(--line); font-size: 13px; color: var(--muted); }
+    .turn-box.on { border: 1px solid var(--c); color: var(--text); background: color-mix(in srgb, var(--c) 12%, transparent); }
+    .turn-box b { color: var(--c); }
+    .turn-box input { width: 54px; text-align: center; padding: .2em; }
+    .turn-box button { margin-left: auto; font-size: 12.5px; padding: .25em .6em; }
+    .unread { margin-left: 6px; min-width: 18px; padding: 0 6px; border-radius: 99px; background: var(--danger); color: #fff; font-size: 11.5px; font-weight: 800; }
+    .msg { display: flex; flex-direction: column; gap: 8px; }
+    .msg-who { display: flex; flex-wrap: wrap; gap: 5px; }
+    .msg-who button { display: flex; align-items: center; gap: 5px; font-size: 12.5px; padding: .25em .6em; border-radius: 99px; }
+    .msg-who button.on { border-color: var(--c); background: color-mix(in srgb, var(--c) 25%, transparent); color: var(--text); font-weight: 600; }
+    .msg-thread { list-style: none; margin: 0; padding: 6px; max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; background: #0003; border-radius: 8px; }
+    .msg-thread li { max-width: 88%; padding: .35em .6em; border-radius: 10px; background: var(--panel-2); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .msg-thread li.gm { align-self: flex-end; background: color-mix(in srgb, var(--select) 18%, var(--panel-2)); }
+    .msg-thread li small { display: block; color: var(--muted); font-size: 10.5px; }
+    .msg-thread li.empty { background: none; color: var(--muted); }
+    #msg-form { display: flex; gap: 6px; align-items: stretch; }
+    #msg-form textarea { flex: 1; min-width: 0; resize: vertical; }
     .list li .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .list li .name small { display: block; color: var(--muted); font-size: 11.5px; }
     .list li button { padding: .2em .55em; font-size: 13px; }
@@ -94,17 +113,8 @@
     .roll-log .outcome { font-size: 12.5px; width: 100%; padding-left: 2px; }
     .roll-log li.secret { border: 1px dashed var(--line); }
     .block > h2 small.muted { font-weight: 400; font-size: 12px; color: var(--muted); margin-left: 6px; }
-    #timer-setup, #timer-live { display: flex; flex-direction: column; gap: 8px; }
-    .timer-duration { display: flex; align-items: center; gap: 6px; font-size: 14px; }
-    .timer-duration input { width: 64px; text-align: center; font-size: 16px; font-weight: 700; }
-    .timer-face { display: flex; align-items: baseline; justify-content: center; gap: 10px; padding: 4px 0; }
-    #timer-face { font-size: 40px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
-    #timer-face.urgent, #timer-face.ended { color: var(--danger); }
-    #timer-face.paused { opacity: .6; }
-    #timer-kind { color: var(--muted); font-size: 12.5px; }
     .timer-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
     .timer-buttons button { padding-inline: .3em; }
-    #banner .chip.timer { background: #ffffff1a; font-variant-numeric: tabular-nums; }
     .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
     .gallery button { aspect-ratio: 4 / 3; padding: 0; background: #000 center / cover; border: 2px solid var(--line); position: relative; overflow: hidden; }
     .gallery button span { position: absolute; left: 0; right: 0; bottom: 0; font-size: 11px; background: #000b; padding: 1px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -112,6 +122,25 @@
     .gallery button.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 
     .toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .amb { display: flex; flex-direction: column; gap: 8px; }
+    .amb h3 { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+    .amb-presets { display: flex; flex-wrap: wrap; gap: 5px; }
+    .amb-presets button { font-size: 12.5px; padding: .3em .6em; border-radius: 99px; }
+    .amb-presets button.on { border-color: var(--select); color: var(--select); font-weight: 600; }
+    .amb-presets .custom { display: inline-flex; }
+    .amb-presets .custom button:first-child { border-radius: 99px 0 0 99px; }
+    .amb-presets .custom button:last-child { border-radius: 0 99px 99px 0; border-left: 0; color: var(--muted); padding-inline: .45em; }
+    .amb-row { display: flex; gap: 6px; align-items: center; }
+    .amb-row > select, .amb-row > input { flex: 1; min-width: 0; }
+    .seg.three { grid-template-columns: repeat(3, 1fr); flex: 1.3; }
+    .seg.disabled { opacity: .45; }
+    .seg.three button, #amb-light button { padding-inline: .2em; font-size: 12.5px; }
+    .fx-buttons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+    .fx-buttons button { font-size: 12.5px; padding: .4em .2em; }
+    .fx-buttons button.armed { background: var(--select); border-color: var(--select); color: #06202c; font-weight: 700; }
+    #decor-kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+    #decor-kinds button { font-size: 12px; padding: .35em .2em; line-height: 1.2; }
+    #decor-kinds button.on { background: var(--select); border-color: var(--select); color: #06202c; font-weight: 600; }
     .toggles button { padding-inline: .4em; line-height: 1.25; }
     #freeze-toggle.on { background: var(--accent); border-color: var(--accent); color: #1a1407; font-weight: 600; }
     #curtain-toggle.on { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
@@ -316,40 +345,47 @@
         </div>
       </section>
 
-      <section class="block">
-        <h2 title="Les téléphones des joueurs ne l'affichent pas">Chronomètre <small class="muted">TV et toi seulement</small></h2>
-        <div class="body">
-          <div id="timer-setup">
-            <div class="seg" id="timer-mode">
-              <button data-mode="down">Compte à rebours</button>
-              <button data-mode="up">Chrono</button>
+      <section class="block" id="ambiance-block">
+        <h2>Ambiance <small class="muted" id="amb-map"></small></h2>
+        <div class="body amb">
+          <div class="amb-presets" id="amb-presets"></div>
+          <div class="amb-row">
+            <select id="amb-weather" title="Météo, sur la TV et les téléphones"></select>
+            <div class="seg three" id="amb-intensity" title="Force de la météo">
+              <button data-v="1">Faible</button><button data-v="2">Moyenne</button><button data-v="3">Forte</button>
             </div>
-            <div class="timer-duration" id="timer-duration">
-              <input type="number" id="timer-min" min="0" max="999" value="2"> min
-              <input type="number" id="timer-sec" min="0" max="59" step="5" value="0"> s
-            </div>
-            <button class="primary" id="timer-start">Démarrer sur la TV</button>
           </div>
-          <div id="timer-live" hidden>
-            <div class="timer-face"><span id="timer-face"></span><small id="timer-kind"></small></div>
-            <div class="timer-buttons">
-              <button id="timer-toggle" class="primary"></button>
-              <button id="timer-reset" title="Revenir au début, en pause">Remettre au début</button>
-            </div>
-            <div class="timer-buttons" id="timer-adjust">
-              <button data-add="-60">− 1 min</button>
-              <button data-add="-10">− 10 s</button>
-              <button data-add="10">+ 10 s</button>
-              <button data-add="60">+ 1 min</button>
-            </div>
-            <button id="timer-clear" class="danger">Retirer le chrono de la TV</button>
+          <div class="seg four" id="amb-light" title="Heure du jour"></div>
+          <div class="amb-row">
+            <select id="amb-tint" title="Teinte de toute la scène"></select>
+            <label class="check" title="Lumière chaude qui vacille, comme à la lueur des torches"><input type="checkbox" id="amb-flicker"> Vacillante</label>
           </div>
+          <form class="amb-row" id="amb-save">
+            <input type="text" id="amb-save-name" maxlength="40" placeholder="Nom de cette ambiance">
+            <button title="Enregistrer l'ambiance de cette carte, pour la remettre d'un clic ailleurs">Enregistrer</button>
+          </form>
+          <h3>Effets sur la carte</h3>
+          <div class="fx-buttons" id="fx-buttons"></div>
+          <p class="hint">Chaque carte garde son ambiance. Les effets marqués ⌖ : choisis-les, puis clique l'endroit sur la carte (Échap pour annuler). Les joueurs ne voient pas un effet dans le brouillard. Décors animés (feu, brume, portail...) : outil 🔥 à gauche de la carte (D).</p>
         </div>
       </section>
+
+      <details open id="msg-block">
+        <summary>Messages secrets <span id="msg-unread" class="unread" hidden></span></summary>
+        <div class="body msg">
+          <div id="msg-who" class="msg-who"></div>
+          <ul id="msg-thread" class="msg-thread"></ul>
+          <form id="msg-form">
+            <textarea id="msg-text" maxlength="1000" rows="2" placeholder="Seul ce joueur le recevra (Ctrl+Entrée pour envoyer)"></textarea>
+            <button class="primary" id="msg-send">Envoyer</button>
+          </form>
+        </div>
+      </details>
 
       <details open>
         <summary>Persos joueurs</summary>
         <div class="body">
+          <div id="turn-box" class="turn-box"></div>
           <ul id="char-list" class="list"></ul>
           <button id="place-all">Placer tous les persos sur cette carte</button>
           <details class="add">
@@ -496,6 +532,7 @@
       <button data-tool="fog" title="Brouillard (B)">☁<kbd>B</kbd></button>
       <button data-tool="wall" title="Murs, portes et fenêtres (M)">▥<kbd>M</kbd></button>
       <button data-tool="note" title="Note MJ, invisible aux joueurs (N)">✎<kbd>N</kbd></button>
+      <button data-tool="decor" title="Décors animés : feu, torche, brume, portail... (D)">🔥<kbd>D</kbd></button>
       <hr>
       <button id="ping-tool" title="Ping : clique un endroit pour le montrer à tous (P, ou Alt+clic)">◎<kbd>P</kbd></button>
     </nav>
@@ -521,6 +558,12 @@
           <button id="fog-hide-all">Tout cacher</button>
           <button id="fog-reveal-all">Tout révéler</button>
         </div>
+      </div>
+      <div id="decor-options" class="opts" hidden>
+        <h3>Décors animés</h3>
+        <div id="decor-kinds"></div>
+        <div class="field" title="Rayon du décor, en cases">Taille <input type="range" id="decor-size" min="0.25" max="8" step="0.25" value="1"><span id="decor-size-value"></span></div>
+        <label class="check"><input type="checkbox" id="decor-hidden"> Poser caché aux joueurs</label>
       </div>
       <div id="wall-options" class="opts" hidden>
         <h3>Murs et vision</h3>

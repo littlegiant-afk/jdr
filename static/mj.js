@@ -3,9 +3,12 @@
 // (brouillard, murs, notes, ping) sont dans la barre collée à la carte.
 
 import { Board, strokePath } from './board.js';
-import { $, connect, el, giftText, svg, throttle, uid, portraitUrl, imageUrl, sheetUrl, fileLabel, playerColor, storage, timerState, formatClock, POSTURES, postureSeg, rollDetailText, rollOdds, SCORES } from './common.js';
+import { $, connect, el, giftText, svg, throttle, uid, portraitUrl, imageUrl, sheetUrl, fileLabel, playerColor, storage, POSTURES, postureSeg, rollDetailText, rollOdds, SCORES, turnRange } from './common.js';
 import { renderInventory, renderProfile, renderStats, STATS } from './sheet.js';
 import { DICE, OUTCOMES } from './dice.js';
+import { LIGHTS, PRESETS, TINTS, WEATHERS } from './ambiance.js';
+import { DECOR } from './decor.js';
+import { playEffect, shake } from './effects.js';
 
 const SIZES = [[0.25, 'Minuscule (¼ case)'], [0.5, 'Normal (½ case)'], [1, 'Grand (1 case)'], [2, 'Énorme (2×2)'], [3, 'Gigantesque (3×3)']];
 const DEFAULT_SIZE = 0.5;
@@ -19,8 +22,6 @@ let files = { maps: [], portraits: [], npc_portraits: [], images: [], sheets: []
 let viewMap = storage('jdr.mj.map'); // carte affichée sur l'écran MJ (pas forcément celle des joueurs)
 let tab = ['prep', 'dice'].includes(storage('jdr.mj.tab')) ? storage('jdr.mj.tab') : 'play';
 let recentRolls = [];
-let clockOffset = 0; // écart entre l'heure du serveur et celle de ce PC (chronomètre)
-let timerMode = storage('jdr.mj.timer-mode') === 'up' ? 'up' : 'down'; // derniers jets (envoyés par le serveur)
 const rollWho = new Set(); // persos qui devront lancer le prochain jet demandé
 let rollDie = 100; // dé du prochain jet demandé (100 : jet de %)
 let rollStat = null; // jet de % sur une stat de la fiche ('physique', 'social', 'mental'), ou null : % choisi
@@ -37,6 +38,13 @@ let wallKind = 'wall'; // ce que trace l'outil : 'wall', 'door', 'window' ou 'th
 const WALL_KINDS = [['wall', 'Mur'], ['door', 'Porte'], ['window', 'Fenêtre'], ['threshold', 'Seuil']];
 let npcUnique = false; // type choisi dans le formulaire « Nouveau PNJ »
 let pinging = false; // bouton Ping enfoncé : le prochain clic sur la carte signale l'endroit
+let msgWho = null; // perso dont on affiche la conversation (messages secrets)
+let lastReply = null; // heure de la dernière réponse d'un joueur déjà signalée
+let fxArmed = null; // effet ponctuel choisi (explosion...) : le prochain clic sur la carte le déclenche
+let decorKind = 'feu'; // décor que pose l'outil Décors
+// Effets ponctuels du MJ : [type, libellé, à placer sur la carte ?]
+const FX = [['explosion', '💥 Explosion', true], ['eboulement', '🪨 Éboulement', true], ['foudre', '⚡ Éclair', true],
+  ['apparition', '💨 Apparition', true], ['flash', '✨ Flash', false], ['seisme', '🌋 Séisme', false]];
 let helpTimer = null;
 
 const net = connect('gm', onMessage, online => { $('#offline').hidden = online; });
@@ -49,9 +57,10 @@ const board = new Board($('#viewport'), {
   canDrag: () => true,
   onMove(kind, id, x, y, final) {
     if (kind === 'token') sendMap('move', { id, x, y });
-    else if (final) sendMap('note_update', { id, fields: { x, y } });
+    else if (final) sendMap(`${kind}_update`, { id, fields: { x, y } }); // note ou décor
   },
   onSelect(kind, id, pt, e) {
+    if (fxArmed && pt) return fireEffect(pt);
     if (pinging || e?.altKey) return ping(pt);
     // Icône d'une porte : on l'ouvre ou la ferme, et on affiche sa fiche.
     if (kind === 'door') {
@@ -81,7 +90,6 @@ function onMessage(msg) {
     saves = msg.saves;
     files = msg.files;
     recentRolls = msg.recent_rolls ?? [];
-    if (msg.now) clockOffset = msg.now * 1000 - Date.now();
     $('#player-url').textContent = msg.player_url;
     renderSaves();
     if (!state) {
@@ -93,6 +101,9 @@ function onMessage(msg) {
       viewMap = files.maps.includes(state.active_map) ? state.active_map : files.maps[0] ?? null;
     }
     render();
+  } else if (msg.type === 'fx' && msg.map === viewMap) {
+    playEffect(msg.kind, 1.6, () => (msg.x == null ? null : board.screenPoint(msg.x, msg.y)));
+    shake(msg.kind, $('#viewport'));
   } else if (msg.type === 'gift') {
     flash(`${msg.name} utilise ${giftText(msg)}`, 5000);
   } else if (msg.type === 'move') {
@@ -229,14 +240,17 @@ function render() {
   if (map) board.update({ ...map, characters: state.characters, npcs: state.npcs });
   if (selected && !exists(selected, map)) selected = null;
   board.select(selected);
+  board.setRange(turnRange(state.turn, viewMap, map?.grid, state.characters));
   renderTabs();
   renderBanner();
   renderMaps();
   renderMapSettings(map);
   renderToolOptions(map);
+  renderAmbiance(map);
   renderTv();
-  renderTimer();
   renderCharacters(map);
+  renderTurn();
+  renderMessages();
   renderNpcs(map);
   renderGallery();
   renderDice();
@@ -257,6 +271,8 @@ function renderTabs() {
   $('#tab-prep').hidden = tab !== 'prep';
   const pending = Object.keys(state?.rolls ?? {}).length;
   document.querySelector('.tabs [data-tab=dice]').textContent = pending ? `Dés (${pending})` : 'Dés';
+  const unread = state ? unreadReplies().length : 0;
+  document.querySelector('.tabs [data-tab=play]').textContent = unread ? `Jouer (✉ ${unread})` : 'Jouer';
 }
 
 // Onglet Dés : qui doit lancer, jets en attente, derniers résultats.
@@ -384,47 +400,9 @@ function renderBanner() {
   button.textContent = live ? 'Masquer aux joueurs' : 'Montrer aux joueurs';
   button.onclick = () => send('set_active_map', { map: live ? null : viewMap });
   if (state.tv.curtain) chip(banner, 'curtain', 'Rideau baissé', 'Lever', () => sendTv({ curtain: false }));
-  if (state.timer) chip(banner, 'timer', '', '', () => send('timer', { action: timerState(state.timer, clockOffset).running ? 'pause' : 'resume' }));
   if (state.frozen) chip(banner, 'frozen', 'Déplacements bloqués', 'Débloquer', () => send('freeze', { value: false }));
   if (state.tv.show) chip(banner, 'show', `TV : ${state.tv.show.caption || fileLabel(state.tv.show.file)}`, '✕', () => sendTv({ show: null }));
 }
-
-// Chronomètre : réglage avant de le lancer, puis le temps qui défile et les commandes.
-function renderTimer() {
-  const timer = state.timer;
-  $('#timer-setup').hidden = !!timer;
-  $('#timer-live').hidden = !timer;
-  for (const button of document.querySelectorAll('#timer-mode button')) button.classList.toggle('on', button.dataset.mode === timerMode);
-  $('#timer-duration').hidden = timerMode !== 'down';
-  if (timer) {
-    $('#timer-kind').textContent = timer.mode === 'down' ? `sur ${formatClock(timer.duration)}` : 'chrono';
-    $('#timer-adjust').hidden = timer.mode !== 'down';
-  }
-  tickTimer();
-}
-
-// Appelé 4 fois par seconde : le temps affiché ici et dans le bandeau.
-function tickTimer() {
-  const timer = state?.timer;
-  if (!timer) return;
-  const t = timerState(timer, clockOffset);
-  const text = formatClock(t.seconds);
-  const face = $('#timer-face');
-  face.textContent = text;
-  face.className = t.ended ? 'ended' : !t.running ? 'paused' : t.remaining !== null && t.remaining <= 10 ? 'urgent' : '';
-  const toggle = $('#timer-toggle');
-  toggle.textContent = t.ended ? 'Terminé' : t.running ? 'Pause' : 'Reprendre';
-  toggle.disabled = t.ended;
-  const bannerChip = document.querySelector('#banner .chip.timer');
-  if (bannerChip) {
-    bannerChip.firstChild.textContent = `⏱ ${text}${t.ended ? ' (écoulé)' : ''} `;
-    const button = bannerChip.querySelector('button');
-    button.textContent = t.running ? '⏸' : '▶';
-    button.hidden = t.ended;
-    button.title = t.running ? 'Mettre en pause' : 'Reprendre';
-  }
-}
-setInterval(tickTimer, 250);
 
 function chip(parent, cls, text, action, onclick) {
   const node = el('span', `chip ${cls}`, parent);
@@ -458,16 +436,182 @@ function renderMapSettings(map) {
 }
 
 function renderToolOptions(map) {
-  const fog = toolName === 'fog', wall = toolName === 'wall';
-  $('#tool-options').hidden = !fog && !wall;
+  const fog = toolName === 'fog', wall = toolName === 'wall', decor = toolName === 'decor';
+  $('#tool-options').hidden = !fog && !wall && !decor;
   $('#fog-options').hidden = !fog;
   $('#wall-options').hidden = !wall;
+  $('#decor-options').hidden = !decor;
+  if (decor) {
+    const kinds = $('#decor-kinds');
+    kinds.replaceChildren();
+    for (const [kind, d] of Object.entries(DECOR)) {
+      const b = el('button', kind === decorKind ? 'on' : '', kinds);
+      b.textContent = `${d.icon} ${d.label}`;
+      b.onclick = () => { decorKind = kind; renderToolOptions(currentMap()); };
+    }
+    $('#decor-size-value').textContent = sizeText(Number($('#decor-size').value));
+  }
   $('#fog-enabled').checked = !!map?.fog.enabled;
   $('#vision-enabled').checked = !!map?.vision;
   $('#brush-field').hidden = fogShape !== 'brush';
   $('#angle-field').hidden = fogShape === 'brush' || fogShape === 'circle';
   const cases = Number($('#brush').value);
   $('#brush-value').textContent = `${cases} case${cases > 1 ? 's' : ''}`;
+}
+
+// Ambiance de la carte affichée ici : ambiances toutes prêtes ou enregistrées, météo, lumière,
+// teinte ; et les effets ponctuels.
+function renderAmbiance(map) {
+  $('#ambiance-block').hidden = !map;
+  if (!map) return;
+  const a = map.ambiance;
+  $('#amb-map').textContent = viewMap === state.active_map ? Path(viewMap) : `${Path(viewMap)} (pas celle des joueurs)`;
+  const same = p => ['weather', 'intensity', 'light', 'tint', 'flicker'].every(k => (p[k] ?? null) === (a[k] ?? null) || (k === 'intensity' && !a.weather));
+  const presets = $('#amb-presets');
+  presets.replaceChildren();
+  for (const p of PRESETS) {
+    const b = el('button', same(p.ambiance) ? 'on' : '', presets);
+    b.textContent = p.name;
+    b.onclick = () => sendMap('ambiance', { fields: p.ambiance });
+  }
+  for (const p of Object.values(state.presets ?? {}).sort((x, y) => x.name.localeCompare(y.name, 'fr'))) {
+    const group = el('span', 'custom', presets);
+    const b = el('button', same(p.ambiance) ? 'on' : '', group);
+    b.textContent = p.name;
+    b.onclick = () => sendMap('ambiance', { fields: p.ambiance });
+    const x = el('button', '', group);
+    x.textContent = '×';
+    x.title = `Oublier l'ambiance « ${p.name} »`;
+    x.onclick = () => { if (confirm(`Oublier l'ambiance « ${p.name} » ?`)) send('preset_remove', { id: p.id }); };
+  }
+  const weather = $('#amb-weather');
+  if (!weather.options.length) {
+    weather.add(new Option('Pas de météo', ''));
+    for (const [k, label] of Object.entries(WEATHERS)) weather.add(new Option(label, k));
+    $('#amb-tint').add(new Option('Pas de teinte', ''));
+    for (const [k, label] of Object.entries(TINTS)) $('#amb-tint').add(new Option(label, k));
+    for (const [k, label] of Object.entries(LIGHTS)) Object.assign(el('button', '', $('#amb-light')), { textContent: label, type: 'button' }).dataset.v = k;
+    for (const [kind, label, placed] of FX) {
+      const b = el('button', '', $('#fx-buttons'));
+      b.type = 'button';
+      b.dataset.fx = kind;
+      b.textContent = placed ? `${label} ⌖` : label;
+      b.title = placed ? 'Puis clique l\'endroit sur la carte' : 'Sur tout l\'écran, tout de suite';
+      b.onclick = () => placed ? armEffect(fxArmed === kind ? null : kind) : sendMap('fx', { kind });
+    }
+  }
+  weather.value = a.weather ?? '';
+  for (const b of $('#amb-intensity').children) b.classList.toggle('on', Number(b.dataset.v) === a.intensity);
+  $('#amb-intensity').classList.toggle('disabled', !a.weather);
+  for (const b of $('#amb-light').children) b.classList.toggle('on', b.dataset.v === a.light);
+  $('#amb-tint').value = a.tint ?? '';
+  $('#amb-flicker').checked = !!a.flicker;
+  for (const b of $('#fx-buttons').children) b.classList.toggle('armed', b.dataset.fx === fxArmed);
+}
+const Path = name => fileLabel(name);
+const sizeText = cases => `${cases} case${cases > 1 ? 's' : ''}`;
+
+// Effet ponctuel à placer : le prochain clic sur la carte le déclenche.
+function armEffect(kind) {
+  fxArmed = kind;
+  if (kind) {
+    if (pinging) setPinging(false);
+    setTool('move');
+    flash(`Clique l'endroit de la carte où déclencher : ${FX.find(f => f[0] === kind)[1]} (Échap pour annuler).`, 60000);
+  } else $('#help').textContent = toolHelp();
+  $('#viewport').classList.toggle('pinging', !!kind);
+  if (state) renderAmbiance(currentMap());
+}
+
+function fireEffect(pt) {
+  sendMap('fx', { kind: fxArmed, x: round(pt.x), y: round(pt.y) });
+  armEffect(null);
+}
+
+// Qui a la main : son nom, son rayon pour ce tour (modifiable), et « Reprendre la main ».
+function renderTurn() {
+  const box = $('#turn-box');
+  if (box.contains(document.activeElement)) return; // on tape dans le rayon
+  const turn = state.turn;
+  const c = turn && state.characters[turn.character_id];
+  box.replaceChildren();
+  box.classList.toggle('on', !!c);
+  if (!c) {
+    box.textContent = state.active_map
+      ? 'Personne n\'a la main : aucun joueur ne peut bouger. ✋ sur un perso pour lui donner la main.'
+      : 'Montre une carte aux joueurs pour donner la main à un perso.';
+    return;
+  }
+  box.style.setProperty('--c', playerColor(state.characters, c.id));
+  box.append('✋ ');
+  el('b', '', box).textContent = c.name;
+  box.append(' joue :');
+  const radius = el('input', '', box);
+  Object.assign(radius, { type: 'number', min: 0, max: 99, value: turn.radius, title: 'Rayon de déplacement pour ce tour (sa fiche n\'est pas modifiée)' });
+  radius.onchange = () => { send('turn_radius', { radius: Math.max(0, Math.round(Number(radius.value) || 0)) }); radius.blur(); };
+  box.append('cases');
+  if (turn.x == null) el('span', '', box).textContent = '(pas encore sur la carte)';
+  const take = el('button', '', box);
+  take.textContent = 'Reprendre la main';
+  take.onclick = () => send('turn', { character_id: null });
+}
+
+// Messages secrets : on retient (sur ce PC) jusqu'à quelle réponse de chaque joueur on a lu.
+function readMarks() {
+  try { return JSON.parse(storage('jdr.mj.msg-seen') || '{}'); } catch { return {}; }
+}
+function unreadReplies(cid = null) {
+  const marks = readMarks();
+  return (state.messages ?? []).filter(m => m.from === 'player' && (!cid || m.character_id === cid) && m.time > (marks[m.character_id] ?? 0));
+}
+
+function renderMessages() {
+  const characters = Object.values(state.characters);
+  if (!state.characters[msgWho]) msgWho = characters[0]?.id ?? null;
+  // Nouvelle réponse d'un joueur : signalée en bas de la carte.
+  const replies = (state.messages ?? []).filter(m => m.from === 'player');
+  const newest = replies.at(-1);
+  if (lastReply !== null && newest && newest.time > lastReply) {
+    flash(`✉ ${state.characters[newest.character_id]?.name ?? 'Un joueur'} : ${newest.text}`, 8000);
+  }
+  lastReply = newest?.time ?? 0;
+
+  const open = $('#msg-block').open;
+  if (open && msgWho && unreadReplies(msgWho).length) {
+    const marks = readMarks();
+    marks[msgWho] = Math.max(...replies.filter(m => m.character_id === msgWho).map(m => m.time));
+    storage('jdr.mj.msg-seen', JSON.stringify(marks));
+  }
+  const total = unreadReplies().length;
+  $('#msg-unread').hidden = !total;
+  $('#msg-unread').textContent = total;
+  renderTabs();
+
+  const who = $('#msg-who');
+  who.replaceChildren();
+  if (!characters.length) el('p', 'hint', who).textContent = 'Crée d\'abord des persos.';
+  for (const c of characters) {
+    const b = el('button', c.id === msgWho ? 'on' : '', who);
+    b.type = 'button';
+    b.style.setProperty('--c', playerColor(state.characters, c.id));
+    b.textContent = c.name;
+    const n = unreadReplies(c.id).length;
+    if (n) el('span', 'unread', b).textContent = n;
+    b.onclick = () => { msgWho = c.id; renderMessages(); $('#msg-text').focus(); };
+  }
+  const thread = $('#msg-thread');
+  const atBottom = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 30;
+  thread.replaceChildren();
+  const mine = (state.messages ?? []).filter(m => m.character_id === msgWho);
+  if (!mine.length) el('li', 'empty', thread).textContent = msgWho ? 'Aucun message pour le moment.' : '';
+  for (const m of mine) {
+    const li = el('li', m.from === 'gm' ? 'gm' : '', thread);
+    li.append(m.text);
+    const when = new Date(m.time * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    el('small', '', li).textContent = `${m.from === 'gm' ? 'Toi' : state.characters[m.character_id]?.name} · ${when}`;
+  }
+  if (atBottom) thread.scrollTop = thread.scrollHeight;
+  $('#msg-send').disabled = !msgWho;
 }
 
 function renderTv() {
@@ -528,6 +672,17 @@ function renderCharacters(map) {
     const name = el('span', 'name', li);
     name.textContent = c.name;
     el('small', '', name).textContent = [POSTURES[c.posture]?.icon, c.advantage ? '✚' : '', c.disadvantage ? '▬' : '', statsText(c) || 'Clique pour sa fiche'].filter(Boolean).join(' ');
+    // Tour de jeu : donner la main à ce perso (le seul joueur qui pourra bouger), ou la reprendre.
+    const playing = state.turn?.character_id === c.id;
+    li.classList.toggle('playing', playing);
+    li.style.setProperty('--c', playerColor(state.characters, c.id));
+    const hand = el('button', playing ? 'turn on' : 'turn', li);
+    hand.textContent = '✋';
+    hand.title = playing ? 'Reprendre la main (plus personne ne bouge)' : `Donner la main à ${c.name} : lui seul peut bouger, de ${c.move ?? 6} cases`;
+    hand.onclick = e => {
+      e.stopPropagation();
+      send('turn', { character_id: playing ? null : c.id });
+    };
     if (map) {
       const place = el('button', '', li);
       place.textContent = token ? 'Voir' : 'Placer';
@@ -670,9 +825,40 @@ function renderInspector() {
     characterSheet(box, character);
   } else if (npc) npcInspector(box, npc);
   else if (kind === 'note') noteInspector(box, item);
+  else if (kind === 'decor') decorInspector(box, item);
   else if (kind === 'wall') wallInspector(box, item);
   else tokenInspector(box, item);
   if (inAddField) box.querySelector('.item-form input[type=text]')?.focus();
+}
+
+// Décor animé posé sur la carte : type, taille, caché aux joueurs.
+function decorInspector(box, decor) {
+  const update = fields => sendMap('decor_update', { id: decor.id, fields });
+  const title = el('h3', '', box);
+  title.append(`Décor : ${DECOR[decor.kind]?.icon ?? ''} ${DECOR[decor.kind]?.label ?? decor.kind}`);
+  if (decor.hidden) el('span', 'badge', title).textContent = 'caché';
+  const kind = field(box, 'Type', el('select'));
+  for (const [k, d] of Object.entries(DECOR)) kind.add(new Option(`${d.icon} ${d.label}`, k));
+  kind.value = decor.kind;
+  kind.onchange = () => update({ kind: kind.value });
+  const size = el('input');
+  Object.assign(size, { type: 'range', min: 0.25, max: 8, step: 0.25, value: decor.size });
+  field(box, `Taille : ${sizeText(decor.size)} de rayon`, size);
+  const label = size.parentNode.firstChild;
+  const sendSize = throttle(v => update({ size: v }), 150);
+  size.oninput = () => {
+    label.textContent = `Taille : ${sizeText(Number(size.value))} de rayon`;
+    sendSize(Number(size.value));
+  };
+  size.onchange = () => size.blur();
+  checkbox(box, 'Caché aux joueurs', !!decor.hidden, hidden => update({ hidden }));
+  const row = el('div', 'row', box);
+  button(row, 'Dupliquer', () => {
+    const id = uid();
+    sendMap('decor_add', { decor: { ...decor, id, x: decor.x + currentMap().grid.size } });
+    select(`decor:${id}`);
+  });
+  button(row, 'Supprimer', removeSelected, 'danger');
 }
 
 function noteInspector(box, note) {
@@ -751,6 +937,14 @@ function tokenInspector(box, token) {
 
   sizeSelect(box, token.size, size => updateToken({ size }));
   checkbox(box, 'Caché aux joueurs', token.hidden, hidden => updateToken({ hidden }));
+  if (token.hidden) {
+    // Embuscade : le token apparaît aux joueurs dans un nuage de fumée.
+    button(box, '💨 Révéler avec fumée', () => {
+      const half = token.size * currentMap().grid.size / 2;
+      updateToken({ hidden: false });
+      sendMap('fx', { kind: 'apparition', x: round(token.x + half), y: round(token.y + half) });
+    }).title = 'Le token apparaît aux joueurs dans un « pouf » de fumée';
+  }
 
   if (!character && !unique) {
     // PNJ générique ou token libre : ses propres barres, que les joueurs ne voient jamais.
@@ -803,6 +997,9 @@ function characterSheet(box, character) {
     const value = Math.max(0, Math.round(Number(vision.value) || 0));
     send('char_update', { id: character.id, fields: { vision: value } });
   };
+  const move = field(box, 'Déplacement en cases (quand il a la main)', el('input'));
+  Object.assign(move, { type: 'number', min: 0, max: 99, step: 1, value: character.move ?? 6 });
+  move.onchange = () => send('char_update', { id: character.id, fields: { move: Math.max(0, Math.round(Number(move.value) || 0)) } });
   sheetField(box, character);
   if (character.profile) {
     el('h4', '', box).textContent = 'Fiche du perso';
@@ -1258,6 +1455,17 @@ function brushTool() {
   };
 }
 
+// Décors animés : chaque clic pose le décor choisi (l'outil reste actif pour en poser plusieurs).
+const decorTool = {
+  down() {},
+  move() {},
+  up(pt) {
+    const id = uid();
+    sendMap('decor_add', { decor: { id, kind: decorKind, x: round(pt.x), y: round(pt.y), size: Number($('#decor-size').value), hidden: $('#decor-hidden').checked } });
+    select(`decor:${id}`);
+  },
+};
+
 const noteTool = {
   down() {},
   move() {},
@@ -1354,6 +1562,7 @@ function toolHelp() {
   if (pinging) return 'Clique l\'endroit à montrer à tout le monde (Échap pour annuler).';
   if (toolName === 'wall') return 'Clique pour poser les points, double-clic pour terminer (une porte : deux clics, d\'un montant à l\'autre). Clic sur le premier point : ferme la pièce. Échap : abandonner, Ctrl+Z : retirer le dernier point, Alt : sans aimantation. Clic droit pour déplacer la vue.';
   if (toolName === 'note') return 'Clique sur la carte pour poser une note que toi seul vois.';
+  if (toolName === 'decor') return 'Clique sur la carte pour poser le décor choisi (feu, brume...). Pour en déplacer un, reviens à l\'outil ✋ (V). Clic droit pour déplacer la vue.';
   if (toolName === 'fog' && fogShape === 'brush') return 'Peins la zone à révéler ou à cacher. Ctrl+Z annule. Clic droit pour déplacer la vue.';
   if (toolName === 'fog') return 'Glisse pour tracer la forme. Ensuite : glisse-la, poignée ronde pour la tourner (Maj : par 15°), carrée pour la redimensionner. Entrée ou clic ailleurs : valider, Échap : annuler.';
   return 'Molette : zoom · glisser le fond ou clic droit : se déplacer · double-clic : toute la carte · Alt+clic : ping · Suppr : effacer la sélection';
@@ -1365,6 +1574,7 @@ function setTool(name) {
   toolName = name;
   board.tool = name === 'move' ? null
     : name === 'note' ? noteTool
+    : name === 'decor' ? decorTool
     : name === 'wall' ? wallTool()
     : fogShape === 'brush' ? brushTool() : shapeTool(fogShape);
   $('#help').textContent = toolHelp();
@@ -1491,6 +1701,33 @@ $('#view-as').onchange = e => {
 $('#show-qr').onchange = e => send('set_show_qr', { value: e.target.checked });
 
 // Onglet Jouer
+// Messages secrets
+const sendMessage = () => {
+  const text = $('#msg-text').value.trim();
+  if (!text || !msgWho) return;
+  send('message', { character_id: msgWho, text });
+  $('#msg-text').value = '';
+};
+$('#msg-form').onsubmit = e => { e.preventDefault(); sendMessage(); };
+$('#msg-text').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendMessage(); } };
+$('#msg-block').ontoggle = () => state && renderMessages();
+// Ambiance de la carte affichée ici
+const sendAmbiance = fields => sendMap('ambiance', { fields });
+$('#amb-weather').onchange = e => sendAmbiance({ weather: e.target.value || null });
+for (const b of document.querySelectorAll('#amb-intensity button')) b.onclick = () => sendAmbiance({ intensity: Number(b.dataset.v) });
+$('#amb-light').onclick = e => { const v = e.target.closest('button')?.dataset.v; if (v) sendAmbiance({ light: v }); };
+$('#amb-tint').onchange = e => sendAmbiance({ tint: e.target.value || null });
+$('#amb-flicker').onchange = e => sendAmbiance({ flicker: e.target.checked });
+$('#amb-save').onsubmit = e => {
+  e.preventDefault();
+  const name = $('#amb-save-name').value.trim();
+  const map = currentMap();
+  if (!name || !map) return flash('Donne un nom à cette ambiance pour l\'enregistrer.');
+  send('preset_save', { preset: { id: uid(), name, ambiance: map.ambiance } });
+  $('#amb-save-name').value = '';
+  flash(`Ambiance « ${name} » enregistrée : elle est dans la liste, prête à servir sur n'importe quelle carte.`);
+};
+$('#decor-size').oninput = () => { $('#decor-size-value').textContent = sizeText(Number($('#decor-size').value)); };
 for (const button of document.querySelectorAll('#tv-follow button')) {
   button.onclick = () => sendTv({ follow: button.dataset.follow === '1' });
 }
@@ -1529,25 +1766,6 @@ $('#gm-die-secret').onclick = () => gmRoll(true);
 $('#gm-die-form').onsubmit = e => { e.preventDefault(); gmRoll(false); };
 for (const b of document.querySelectorAll('#free-dice button')) {
   b.onclick = () => send('free_dice', { value: b.dataset.free === '1' });
-}
-// Chronomètre
-for (const button of document.querySelectorAll('#timer-mode button')) {
-  button.onclick = () => {
-    timerMode = button.dataset.mode;
-    storage('jdr.mj.timer-mode', timerMode);
-    renderTimer();
-  };
-}
-$('#timer-start').onclick = () => {
-  const duration = Math.max(0, Math.round(Number($('#timer-min').value) || 0)) * 60 + Math.max(0, Math.round(Number($('#timer-sec').value) || 0));
-  if (timerMode === 'down' && duration < 1) return flash('Indique une durée pour le compte à rebours.');
-  send('timer', { action: 'start', mode: timerMode, duration: Math.max(1, duration) });
-};
-$('#timer-toggle').onclick = () => send('timer', { action: timerState(state.timer, clockOffset).running ? 'pause' : 'resume' });
-$('#timer-reset').onclick = () => send('timer', { action: 'reset' });
-$('#timer-clear').onclick = () => send('timer', { action: 'clear' });
-for (const button of document.querySelectorAll('#timer-adjust button')) {
-  button.onclick = () => send('timer', { action: 'add', seconds: Number(button.dataset.add) });
 }
 $('#tv-clear').onclick = () => sendTv({ show: null });
 
@@ -1592,7 +1810,7 @@ $('#npc-form').onsubmit = e => {
   select(`npc:${id}`);
 };
 
-const SHORTCUTS = { v: 'move', b: 'fog', m: 'wall', n: 'note' };
+const SHORTCUTS = { v: 'move', b: 'fog', m: 'wall', n: 'note', d: 'decor' };
 
 addEventListener('keydown', e => {
   if (e.target.closest('input, textarea, select')) return;
@@ -1616,6 +1834,7 @@ addEventListener('keydown', e => {
   } else if (e.key === 'Enter') {
     board.tool?.commit?.();
   } else if (e.key === 'Escape') {
+    if (fxArmed) return armEffect(null);
     if (pinging) return setPinging(false);
     if (board.tool?.cancel?.()) return;
     select(null);

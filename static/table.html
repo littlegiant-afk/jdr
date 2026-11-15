@@ -24,34 +24,16 @@
     }
     #qr img { display: block; width: 170px; height: 170px; }
     #qr b { font-size: 12px; }
+    /* Qui a la main (tour de jeu), en haut à gauche */
+    #turn { position: fixed; top: 16px; left: 16px; z-index: 12; display: flex; align-items: baseline; gap: .4em; padding: .25em .8em; border-radius: 14px; background: #15161ae6; border: 2px solid var(--c); box-shadow: 0 0 18px color-mix(in srgb, var(--c) 45%, transparent), 0 4px 16px #0008; font-size: clamp(18px, 2vw, 30px); }
+    #turn span { color: var(--muted); }
+    #turn b { color: var(--c); }
+    #turn small { color: var(--muted); font-size: .65em; }
+    #turn.pop { animation: turn-pop .6s cubic-bezier(.3, 1.6, .5, 1); }
+    @keyframes turn-pop { from { transform: scale(.6); opacity: 0; } }
+    .member.playing { box-shadow: 0 0 0 3px var(--c), 0 0 24px var(--c); transform: translateY(-6px); }
     #fullscreen { position: fixed; bottom: 12px; right: 12px; z-index: 11; opacity: 0; transition: opacity .2s; }
 
-    /* Chronomètre, en haut à gauche */
-    #timer {
-      position: fixed;
-      top: 16px;
-      left: 16px;
-      z-index: 12;
-      display: flex;
-      align-items: center;
-      gap: .35em;
-      background: #15161ae6;
-      border: 2px solid #ece6d633;
-      border-radius: 14px;
-      padding: .15em .55em;
-      font-size: clamp(26px, 3vw, 46px);
-      font-weight: 800;
-      font-variant-numeric: tabular-nums;
-      box-shadow: 0 4px 16px #0008;
-    }
-    #timer .icon { font-size: .6em; opacity: .7; }
-    #timer.paused { opacity: .65; }
-    #timer.urgent { color: #ff5a4e; border-color: #ff5a4e; animation: urgent 1s ease-in-out infinite; }
-    #timer.ended { color: #ff5a4e; border-color: #ff5a4e88; }
-    @keyframes urgent { 50% { transform: scale(1.08); box-shadow: 0 0 24px #ff5a4e88; } }
-    #time-up { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; background: #000c; pointer-events: none; animation: time-up 4s ease-in-out both; }
-    #time-up h1 { margin: 0; font-size: clamp(48px, 9vw, 150px); font-weight: 800; color: #ff5a4e; text-shadow: 0 0 .4em #ff000066; animation: outcome-in .5s both, outcome-shake .6s .5s; }
-    @keyframes time-up { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
     body:hover #fullscreen { opacity: .8; }
 
     /* Bandeau du groupe : un médaillon par perso présent sur la carte */
@@ -126,19 +108,20 @@
     #title-card h1::after, #curtain h1::after { content: ''; display: block; width: 40%; height: 2px; margin: .35em auto 0; background: var(--accent); }
     #curtain { z-index: 40; animation: fade-in .6s both; }
     #curtain p { color: var(--muted); margin: .8em 0 0; font-size: 18px; }
-    /* Don utilisé par un perso : un bandeau en haut de l'écran (au-dessus des persos), quelques secondes */
+    /* Effets des dons (static/effects.js) : par-dessus la carte et le bandeau du don */
+    /* Don utilisé par un perso : un bandeau compact tout en haut de l'écran, quelques secondes */
     #gift {
-      position: fixed; left: 50%; top: 16vh; z-index: 25; transform: translateX(-50%);
-      width: min(90vw, 900px); padding: 18px 28px; text-align: center; pointer-events: none;
+      position: fixed; left: 50%; top: 2.5vh; z-index: 25; transform: translateX(-50%);
+      width: min(80vw, 820px); padding: 10px 24px 12px; text-align: center; pointer-events: none;
       background: #15161af0; border: 3px solid var(--c); border-radius: 20px;
       box-shadow: 0 0 40px color-mix(in srgb, var(--c) 45%, transparent), 0 10px 40px #000a;
       animation: gift-in .5s cubic-bezier(.3, 1.5, .5, 1) both;
     }
     #gift.leaving { animation: gift-out .5s ease-in both; }
     #gift .who { font-size: clamp(16px, 1.8vw, 26px); color: var(--c); font-weight: 700; }
-    #gift h2 { margin: .1em 0; font-size: clamp(28px, 4vw, 60px); color: #ece6d6; letter-spacing: .02em; }
+    #gift h2 { margin: 0; font-size: clamp(24px, 3.2vw, 48px); color: #ece6d6; letter-spacing: .02em; }
     #gift .cost { font-size: clamp(16px, 1.8vw, 26px); font-weight: 700; color: var(--accent); }
-    #gift p { margin: .4em 0 0; font-size: clamp(15px, 1.6vw, 24px); color: #d9d2c0; }
+    #gift p { margin: .25em 0 0; font-size: clamp(14px, 1.4vw, 21px); color: #d9d2c0; }
     @keyframes gift-in { from { opacity: 0; transform: translate(-50%, 40px) scale(.9); } }
     @keyframes gift-out { to { opacity: 0; transform: translate(-50%, 20px); } }
     /* Jets en attente, en haut de l'écran */
@@ -193,8 +176,7 @@
     Scanne pour jouer<br><b id="url"></b>
   </div>
 
-  <div id="timer" hidden><span class="icon">⏱</span><span class="time"></span></div>
-  <div id="time-up" hidden><h1>Temps écoulé !</h1></div>
+  <div id="turn" hidden><span>✋ Au tour de</span><b></b><small></small></div>
   <div id="roll-pending" hidden></div>
   <section id="roll" hidden>
     <header><b></b><span></span></header>

@@ -238,7 +238,7 @@ const RECIPES = {
 
   // Choc : onde de choc, éclats de roche projetés (avec la gravité) et poussière.
   terre: {
-    emit: 0.15, rate: 120, blend: 'source-over', shake: true,
+    emit: 0.15, rate: 120, blend: 'source-over', shake: 'shake',
     spawn: (at, power) => {
       const a = rand(0, TAU), v = rand(30, 90) * Math.sqrt(power);
       return particle({
@@ -296,7 +296,7 @@ const RECIPES = {
 
   // Foudre : éclairs qui tombent du haut de l'écran sur le token, éclair blanc et étincelles.
   foudre: {
-    emit: 0.1, rate: 0, shake: true, min: 0.6,
+    emit: 0.1, rate: 0, shake: 'shake', min: 0.6,
     spawn: () => null,
     burst: (fx, at) => {
       for (let i = 0; i < 30 * fx.power; i++) {
@@ -374,5 +374,176 @@ const RECIPES = {
   },
 };
 
-// Les effets qui secouent la carte (choc, foudre).
-export const shakes = kind => !!RECIPES[kind]?.shake;
+// Effets du MJ et réactions automatiques. Ceux marqués `screen` couvrent tout l'écran (pas
+// besoin d'endroit).
+Object.assign(RECIPES, {
+  // Explosion : boule de feu, onde de choc, débris et fumée ; la carte tremble.
+  explosion: {
+    emit: 0.25, rate: 60, shake: 'shake',
+    spawn: (at, power) => {
+      const a = rand(0, TAU), v = rand(20, 70);
+      const shade = rand(50, 90) | 0;
+      return particle({
+        x: Math.cos(a) * at.s * 0.5, y: Math.sin(a) * at.s * 0.5, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 30, drag: 0.6,
+        life: rand(1.4, 2.2), size: at.s * rand(0.5, 0.8), grow: 1.6,
+        color: (k, a) => `rgba(${shade}, ${shade - 10}, ${shade - 15}, ${a * 0.5 * Math.min(1, k * 2)})`, draw: glowDot,
+      });
+    },
+    burst: (fx, at) => {
+      for (let i = 0; i < 90 * fx.power; i++) {
+        const a = rand(0, TAU), v = rand(80, 520) * Math.sqrt(fx.power);
+        fx.particles.push(particle({
+          vx: Math.cos(a) * v, vy: Math.sin(a) * v, drag: 2.5, life: rand(0.4, 0.9), size: at.s * rand(0.4, 0.8),
+          color: (k, a) => k > 0.6 ? `rgba(255, 240, 180, ${a})` : `rgba(255, ${90 + 120 * k | 0}, 20, ${a * k * 1.4})`, draw: glowDot,
+        }));
+      }
+    },
+    over: (ctx, at, t, fx) => {
+      ring(ctx, at, t, 0, 0.5, '255, 220, 150', 4 * fx.power, 14);
+      if (t < 0.12) {
+        ctx.fillStyle = `rgba(255, 230, 180, ${0.3 * (1 - t / 0.12)})`;
+        ctx.fillRect(0, 0, innerWidth, innerHeight);
+      }
+    },
+    under: (ctx, at, t) => halo(ctx, at, t, '255, 120, 30', 1.2, 4, 0.6),
+    blend: 'source-over',
+  },
+
+  // Éboulement : des pierres tombent du haut, de la poussière ; la carte tremble.
+  eboulement: {
+    emit: 1.2, rate: 40, blend: 'source-over', shake: 'quake',
+    spawn: (at, power) => {
+      const tone = rand(80, 140) | 0;
+      return particle({
+        x: rand(-2, 2) * at.s, y: -rand(3, 6) * at.s, vx: rand(-20, 20), vy: rand(200, 400), ay: 900,
+        spin: rand(-8, 8), angle: rand(0, TAU), life: rand(0.6, 0.9), size: rand(6, 16) * Math.sqrt(power),
+        draw: (ctx, x, y, k, p) => {
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(p.angle);
+          ctx.fillStyle = `rgba(${tone + 20}, ${tone}, ${tone - 30}, ${Math.min(1, k * 4)})`;
+          ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.8);
+          ctx.restore();
+        },
+      });
+    },
+    burst: (fx, at) => {
+      for (let i = 0; i < 18 * fx.power; i++) {
+        const a = rand(0, TAU), v = rand(20, 80);
+        fx.particles.push(particle({
+          x: rand(-1.5, 1.5) * at.s, y: rand(-0.5, 0.8) * at.s, vx: Math.cos(a) * v, vy: Math.sin(a) * v * 0.4 - 10, drag: 0.5,
+          life: rand(1.8, 2.6), size: at.s * rand(0.6, 1), grow: 1.4,
+          color: (k, a) => `rgba(160, 135, 100, ${a * 0.45 * Math.min(1, k * 2, (1 - k) * 8)})`, draw: glowDot,
+        }));
+      }
+    },
+  },
+
+  // Apparition : un « pouf » de fumée, pour révéler un monstre caché.
+  apparition: {
+    emit: 0.1, rate: 0, blend: 'source-over', min: 0.3,
+    spawn: () => null,
+    burst: (fx, at) => {
+      for (let i = 0; i < 40 * fx.power; i++) {
+        const a = rand(0, TAU), v = rand(60, 200);
+        const shade = rand(150, 210) | 0;
+        fx.particles.push(particle({
+          x: Math.cos(a) * at.s * 0.3, y: Math.sin(a) * at.s * 0.3, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 20, drag: 3,
+          life: rand(0.9, 1.6), size: at.s * rand(0.5, 0.8), grow: 1.3,
+          color: (k, a) => `rgba(${shade}, ${shade}, ${shade + 10}, ${a * 0.7 * Math.min(1, k * 2)})`, draw: glowDot,
+        }));
+      }
+    },
+  },
+
+  // Réussite critique : une gerbe d'étincelles dorées.
+  or: {
+    emit: 0.6, rate: 120, min: 0.3,
+    spawn: (at, power) => {
+      const a = rand(-Math.PI * 0.95, -Math.PI * 0.05), v = rand(200, 520) * Math.sqrt(power);
+      return particle({
+        vx: Math.cos(a) * v, vy: Math.sin(a) * v, ay: 420, drag: 0.8, life: rand(0.9, 1.6), size: rand(3, 6),
+        color: (k, a) => `rgba(255, ${200 + 50 * k | 0}, 90, ${a * Math.min(1, k * 2)})`, draw: glowDot,
+      });
+    },
+    under: (ctx, at, t) => halo(ctx, at, t, '255, 200, 80', 1.2, 3, 0.4),
+  },
+
+  // Échec critique : l'écran se fissure un instant à partir du point d'impact.
+  fissure: {
+    emit: 0, rate: 0, blend: 'source-over', min: 1.6, shake: 'shake',
+    spawn: () => null,
+    over: (ctx, at, t, fx) => {
+      fx.state.cracks ??= Array.from({ length: 9 }, () => {
+        const pts = [[at.x, at.y]];
+        let a = rand(0, TAU), x = at.x, y = at.y;
+        for (let i = 0; i < 7; i++) {
+          a += rand(-0.5, 0.5);
+          const step = rand(30, 90);
+          x += Math.cos(a) * step;
+          y += Math.sin(a) * step;
+          pts.push([x, y]);
+        }
+        return pts;
+      });
+      const k = Math.min(1, t / 0.15), fade = t < 1 ? 1 : Math.max(0, 1 - (t - 1) / 0.6);
+      ctx.strokeStyle = `rgba(235, 240, 255, ${0.85 * fade})`;
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+      ctx.shadowBlur = 4;
+      ctx.lineWidth = 2;
+      for (const pts of fx.state.cracks) {
+        ctx.beginPath();
+        pts.slice(0, Math.max(2, Math.ceil(pts.length * k))).forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        ctx.stroke();
+      }
+      ctx.shadowBlur = 0;
+    },
+  },
+
+  // Flash aveuglant, sur tout l'écran.
+  flash: {
+    emit: 0, rate: 0, min: 1.2, screen: true,
+    spawn: () => null,
+    over: (ctx, at, t) => {
+      ctx.fillStyle = `rgba(255, 255, 250, ${Math.max(0, t < 0.1 ? t / 0.1 : 1 - (t - 0.1) / 1.1)})`;
+      ctx.fillRect(0, 0, innerWidth, innerHeight);
+    },
+  },
+
+  // Séisme : tout l'écran tremble longtemps, et de la poussière tombe d'en haut.
+  seisme: {
+    emit: 1.6, rate: 50, blend: 'source-over', shake: 'quake', screen: true,
+    spawn: () => particle({
+      x: rand(-0.5, 0.5) * innerWidth, y: -innerHeight / 2 - 10, vx: rand(-15, 15), vy: rand(60, 160), ay: 200,
+      life: rand(1.5, 2.5), size: rand(1.5, 3.5),
+      draw: (ctx, x, y, k, p) => {
+        ctx.fillStyle = `rgba(170, 150, 120, ${Math.min(1, k * 3) * 0.8})`;
+        ctx.fillRect(x, y, p.size, p.size);
+      },
+    }),
+  },
+
+  // Un perso tombe à 0 PV : l'écran rougit et pulse une fois.
+  ko: {
+    emit: 0, rate: 0, min: 1.6, screen: true,
+    spawn: () => null,
+    over: (ctx, at, t) => {
+      const k = t < 0.2 ? t / 0.2 : Math.max(0, 1 - (t - 0.2) / 1.4);
+      const g = ctx.createRadialGradient(innerWidth / 2, innerHeight / 2, Math.min(innerWidth, innerHeight) * 0.25, innerWidth / 2, innerHeight / 2, Math.max(innerWidth, innerHeight) * 0.75);
+      g.addColorStop(0, 'rgba(180, 0, 0, 0)');
+      g.addColorStop(1, `rgba(180, 0, 0, ${0.75 * k})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, innerWidth, innerHeight);
+    },
+  },
+});
+
+// Secousse de la carte pour les effets qui en ont une : 'shake' (courte) ou 'quake' (longue).
+export function shake(kind, node) {
+  const mode = RECIPES[kind]?.shake;
+  if (!mode || !node) return;
+  node.classList.remove('shake', 'quake');
+  void node.offsetWidth;
+  node.classList.add(mode === true ? 'shake' : mode);
+  setTimeout(() => node.classList.remove('shake', 'quake'), mode === 'quake' ? 1700 : 600);
+}

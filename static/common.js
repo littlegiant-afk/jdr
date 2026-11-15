@@ -96,23 +96,11 @@ export function connect(role, onMessage, onStatus) {
   return api;
 }
 
-// Chronomètre (TV et écran MJ). `offset` : écart en ms entre l'heure du serveur et celle de cet
-// écran, pour que tous les écrans affichent la même chose.
-export function timerState(timer, offset = 0) {
-  const now = (Date.now() + offset) / 1000;
-  const elapsed = timer.elapsed + (timer.started_at != null ? Math.max(0, now - timer.started_at) : 0);
-  const running = timer.started_at != null;
-  if (timer.mode === 'down') {
-    const remaining = Math.max(0, timer.duration - elapsed);
-    return { seconds: Math.ceil(remaining - 1e-6), remaining, running, ended: remaining <= 0 };
-  }
-  return { seconds: Math.floor(elapsed), remaining: null, running, ended: false };
-}
-
-export function formatClock(total) {
-  const h = Math.floor(total / 3600), m = Math.floor(total / 60) % 60, s = total % 60;
-  const ss = String(s).padStart(2, '0');
-  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+// Cercle de déplacement du perso qui a la main, sur la carte `mapName` (pour Board.setRange et
+// l'option limit du plateau), ou null.
+export function turnRange(turn, mapName, grid, characters) {
+  if (!turn || turn.map !== mapName || turn.x == null || !grid) return null;
+  return { x: turn.x, y: turn.y, r: turn.radius * grid.size, color: playerColor(characters, turn.character_id), id: turn.character_id };
 }
 
 // Postures des persos et des PNJ. Le serveur applique les effets sur les dés (bonus du Focus,

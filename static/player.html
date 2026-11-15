@@ -86,6 +86,32 @@
     #inventory-panel #panel-stats { display: flex; flex-direction: column; gap: 6px; }
     #sheet-pdf { display: block; margin-top: 14px; padding: .75em; text-align: center; border-radius: 10px; background: var(--panel); border: 1px solid var(--accent); color: var(--accent); font-weight: 600; text-decoration: none; }
     #inventory-panel input { font-size: 16px; } /* 16px : évite le zoom automatique de l'iPhone */
+    /* Messages secrets du MJ : la liste (comme la fiche) et la fenêtre à l'arrivée d'un message */
+    #messages-panel { position: fixed; inset: 0; z-index: 20; overflow-y: auto; background: var(--bg); padding: calc(env(safe-area-inset-top, 0px) + 16px) 14px calc(env(safe-area-inset-bottom, 0px) + 24px); }
+    #messages-panel header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+    #messages-panel h1 { font-size: 20px; margin: 0; flex: 1; }
+    #messages-panel .hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+    #message-list { list-style: none; margin: 0 0 14px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+    #message-list li { max-width: 85%; padding: .55em .8em; border-radius: 14px; background: var(--panel); border: 1px solid var(--accent); white-space: pre-wrap; overflow-wrap: anywhere; }
+    #message-list li.mine { align-self: flex-end; border-color: var(--line); background: var(--panel-2); }
+    #message-list li small { display: block; color: var(--muted); font-size: 11px; margin-top: 3px; }
+    #message-list li.empty { border: 0; background: none; color: var(--muted); }
+    #reply-form { display: flex; flex-direction: column; gap: 8px; }
+    #reply-form textarea { font-size: 16px; }
+    #message-pop { position: fixed; inset: 0; z-index: 35; display: grid; place-items: center; padding: 16px; background: #000c; backdrop-filter: blur(4px); animation: fade-in .3s both; }
+    #message-pop .card { width: 100%; max-width: 420px; max-height: 100%; overflow-y: auto; background: var(--panel); border: 2px solid var(--accent); border-radius: 18px; padding: 20px 18px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 10px 40px #000a; }
+    #message-pop .ask { margin: 0; color: var(--accent); font-weight: 700; text-align: center; }
+    #message-pop .texts p { margin: 0 0 10px; font-size: 18px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #message-pop button { font-size: 17px; padding: .7em; }
+    #open-messages { background: #000a; backdrop-filter: blur(4px); padding: .55em .8em; position: relative; }
+    #open-messages .badge { position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 99px; background: var(--danger, #e2574c); color: #fff; font-size: 12px; font-weight: 800; display: grid; place-items: center; }
+    /* Tour de jeu : qui a la main, sous la barre du haut ; « À toi de jouer ! » en grand quand c'est son tour */
+    #turn-bar { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 62px); left: 50%; transform: translateX(-50%); z-index: 10; padding: .35em .9em; border-radius: 99px; background: #000c; border: 1px solid var(--c, #e0b44c); color: var(--c, #e0b44c); font-size: 13px; font-weight: 600; white-space: nowrap; pointer-events: none; }
+    #turn-bar.mine { background: color-mix(in srgb, var(--c) 30%, #000c); color: #fff; font-size: 14px; }
+    #your-turn { position: fixed; inset: 0; z-index: 28; display: grid; place-items: center; pointer-events: none; background: radial-gradient(circle, color-mix(in srgb, var(--c) 35%, transparent), #000a); animation: your-turn 2.6s ease-in-out both; text-align: center; }
+    #your-turn h1 { margin: 0; font-size: 38px; color: #fff; text-shadow: 0 2px 16px var(--c); }
+    #your-turn p { margin: .3em 0 0; color: #fff; font-size: 17px; }
+    @keyframes your-turn { 0% { opacity: 0; transform: scale(1.2); } 15%, 75% { opacity: 1; transform: none; } 100% { opacity: 0; } }
     /* Déplacements bloqués par le MJ, sous la barre du haut */
     #frozen {
       position: fixed;
@@ -184,6 +210,8 @@
   </div>
 
   <div id="frozen" hidden>Le MJ a bloqué les déplacements</div>
+  <div id="turn-bar" hidden></div>
+  <div id="your-turn" hidden><div><h1>À toi de jouer !</h1><p></p></div></div>
 
   <div id="sheet" hidden>
     <div id="posture"></div>
@@ -191,6 +219,7 @@
     <div id="stats"></div>
     <div class="side">
       <button id="open-dice" hidden title="Lancer un dé">🎲 Dés</button>
+      <button id="open-messages" title="Messages du MJ">✉ Messages<span class="badge" hidden></span></button>
       <button id="open-inventory">Fiche</button>
     </div>
   </div>
@@ -207,6 +236,28 @@
     <h2>Ce que je possède</h2>
     <div id="inventory"></div>
     <button id="change" class="change">Changer de personnage</button>
+  </section>
+
+  <section id="messages-panel" hidden>
+    <header>
+      <h1>Messages du MJ</h1>
+      <button id="close-messages" class="primary">Retour à la carte</button>
+    </header>
+    <p class="hint">Ces messages sont secrets : seul ton téléphone les reçoit. Ta réponse ne va qu'au MJ.</p>
+    <ul id="message-list"></ul>
+    <form id="reply-form">
+      <textarea id="reply-text" maxlength="1000" rows="3" placeholder="Répondre au MJ, en secret..."></textarea>
+      <button class="primary">Envoyer au MJ</button>
+    </form>
+  </section>
+
+  <section id="message-pop" hidden>
+    <div class="card">
+      <p class="ask">✉ Message secret du MJ</p>
+      <div class="texts"></div>
+      <button id="message-reply">Répondre</button>
+      <button id="message-ok" class="primary">OK</button>
+    </div>
   </section>
 
   <section id="picker" hidden>
