@@ -32,6 +32,9 @@
     #turn.pop { animation: turn-pop .6s cubic-bezier(.3, 1.6, .5, 1); }
     @keyframes turn-pop { from { transform: scale(.6); opacity: 0; } }
     .member.playing { box-shadow: 0 0 0 3px var(--c), 0 0 24px var(--c); transform: translateY(-6px); }
+    /* Dés d'aventure, en haut à droite (sous le QR code s'il est affiché) */
+    #adventure { position: fixed; top: 16px; right: 16px; z-index: 12; padding: .18em .22em; border-radius: .28em; background: #15161ae6; box-shadow: 0 4px 16px #0008; font-size: clamp(30px, 3vw, 56px); }
+    #qr:not([hidden]) ~ #adventure { top: 256px; }
     #fullscreen { position: fixed; bottom: 12px; right: 12px; z-index: 11; opacity: 0; transition: opacity .2s; }
 
     body:hover #fullscreen { opacity: .8; }
@@ -176,6 +179,7 @@
     Scanne pour jouer<br><b id="url"></b>
   </div>
 
+  <div id="adventure" class="adventure" hidden></div>
   <div id="turn" hidden><span>✋ Au tour de</span><b></b><small></small></div>
   <div id="roll-pending" hidden></div>
   <section id="roll" hidden>

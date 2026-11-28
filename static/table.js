@@ -7,7 +7,7 @@
 // Molette / glisser pour zoomer ou se déplacer, double-clic pour revoir toute la carte.
 
 import { Board } from './board.js';
-import { $, connect, el, imageUrl, playerColor, portraitUrl, POSTURES, postureLine, rollOdds, turnRange } from './common.js';
+import { $, adventureDie, adventureEffectsLine, adventureText, connect, el, imageUrl, playerColor, portraitUrl, POSTURES, postureLine, renderAdventure, rollOdds, stateLook, stateModsText, turnRange } from './common.js';
 import { OUTCOMES, rollDice } from './dice.js';
 import { playEffect, shake } from './effects.js';
 
@@ -34,6 +34,10 @@ connect('table', msg => {
     giftEffect(msg);
     giftQueue.push(msg);
     playGifts();
+  } else if (msg.type === 'state_change') {
+    stateChange(msg);
+  } else if (msg.type === 'adventure') {
+    adventureUsed(msg);
   } else if (msg.type === 'roll' && !msg.secret) {
     // Les lancers libres ne s'empilent pas sans fin si les joueurs s'amusent à relancer.
     if (msg.free && rollQueue.filter(r => r.free).length >= 3) return;
@@ -58,6 +62,8 @@ function render() {
   board.setRange(turnRange(view.turn, map?.name, map?.grid, view.characters));
   renderTurn();
   renderParty();
+  $('#adventure').hidden = !view.game;
+  renderAdventure($('#adventure'), view.adventure);
   renderShow();
   renderPendingRolls();
   $('#curtain').hidden = !view.tv.curtain;
@@ -133,6 +139,34 @@ function giftEffect(g) {
   shake(g.effect, $('#viewport'));
 }
 
+// Un perso change d'état (Tempête, Lame...) : son effet autour de son token, et le bandeau.
+function stateChange(msg) {
+  if (!msg.state) return;
+  const look = stateLook(msg.state);
+  playEffect(look.effect, 1.6, () => (view?.tv.curtain ? null : board.screenPos(msg.character_id)));
+  shake(look.effect, $('#viewport'));
+  giftQueue.push({ character_id: msg.character_id, name: msg.name, verb: 'passe en', gift: `${look.icon} ${msg.state}`,
+    cost: stateModsText(msg.mods), description: [msg.detail, msg.texte].filter(Boolean).join(' · ') });
+  playGifts();
+}
+
+// Un dé d'aventure change de camp : une ombre (il passe au MJ) ou de l'or (il revient aux PJ) sur
+// le dé, qui se retourne à l'état suivant, et le bandeau.
+function adventureUsed(msg) {
+  const box = $('#adventure');
+  playEffect(msg.side === 'pj' ? 'ombre' : 'or', 0.8, () => {
+    const die = !box.hidden && adventureDie(box, msg);
+    if (!die) return null;
+    const r = die.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, r: r.width / 2 };
+  });
+  giftQueue.push({ character_id: msg.character_id ?? (msg.side === 'gm' ? 'gm' : null), name: msg.name,
+    color: msg.character_id || msg.side === 'gm' ? null : '#f4efe2', gift: "🎲 Un dé d'aventure",
+    cost: `${msg.side === 'pj' ? 'Il passe au MJ' : 'Il revient aux PJ'} · ${adventureText(msg.white)}`,
+    description: `🎲 1D6 : ${adventureEffectsLine()}` });
+  playGifts();
+}
+
 // Effet ponctuel du MJ : à un endroit de la carte (explosion...) ou sur tout l'écran (flash, séisme).
 function mapEffect(msg) {
   if (view.tv.curtain) return;
@@ -158,11 +192,11 @@ async function playGifts() {
   const box = $('#gift');
   while (giftQueue.length) {
     const g = giftQueue.shift();
-    box.style.setProperty('--c', view ? playerColor(view.characters, g.character_id) : '#fff');
-    box.querySelector('.who').textContent = `${g.name} utilise`;
+    box.style.setProperty('--c', g.color ?? (view ? playerColor(view.characters, g.character_id) : '#fff'));
+    box.querySelector('.who').textContent = `${g.name} ${g.verb ?? 'utilise'}`;
     box.querySelector('h2').textContent = g.amount != null ? `${g.gift} (X = ${g.amount})` : g.gift;
     box.querySelector('.cost').textContent = [g.cost,
-      g.target_name ? `${g.target_name} +${g.healed} PV` : ''].filter(Boolean).join(' · ');
+      g.target_name ? `${g.target_name} +${g.healed} PV${g.heal_dice ? ` (${g.heal_dice})` : ''}` : '', g.bonus].filter(Boolean).join(' · ');
     box.querySelector('p').textContent = g.description;
     box.classList.remove('leaving');
     box.hidden = false;
@@ -224,6 +258,14 @@ function renderParty() {
     if (posture) {
       const badge = el('span', `posture ${c.posture}`, head);
       badge.textContent = `${posture.icon} ${posture.label}`;
+    }
+    if (c.state) {
+      const look = stateLook(c.state);
+      const badge = el('span', 'posture state', head);
+      badge.style.background = look.color;
+      badge.style.color = '#15161a';
+      badge.textContent = look.icon; // l'icône seule : le nom du perso garde sa place
+      badge.title = c.state;
     }
     for (const [key, label] of [['hp', 'PV'], ['psy', 'Psy']]) {
       const max = c[`${key}_max`];

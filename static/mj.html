@@ -113,6 +113,11 @@
     .roll-log .outcome { font-size: 12.5px; width: 100%; padding-left: 2px; }
     .roll-log li.secret { border: 1px dashed var(--line); }
     .block > h2 small.muted { font-weight: 400; font-size: 12px; color: var(--muted); margin-left: 6px; }
+    #adventure { font-size: 36px; justify-content: center; gap: 8px; }
+    .adv-help { font-size: 13px; }
+    .adv-help summary { cursor: pointer; color: var(--muted); }
+    .adv-help .adv-rules { margin-top: 8px; }
+    #adventure-pj:disabled, #adventure-gm:disabled, #adventure-reset:disabled { opacity: .4; cursor: default; }
     .timer-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
     .timer-buttons button { padding-inline: .3em; }
     .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
@@ -121,7 +126,7 @@
     .gallery button:hover { border-color: var(--accent); }
     .gallery button.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 
-    .toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .toggles { display: grid; grid-template-columns: 1fr; gap: 6px; }
     .amb { display: flex; flex-direction: column; gap: 8px; }
     .amb h3 { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
     .amb-presets { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -142,7 +147,6 @@
     #decor-kinds button { font-size: 12px; padding: .35em .2em; line-height: 1.2; }
     #decor-kinds button.on { background: var(--select); border-color: var(--select); color: #06202c; font-weight: 600; }
     .toggles button { padding-inline: .4em; line-height: 1.25; }
-    #freeze-toggle.on { background: var(--accent); border-color: var(--accent); color: #1a1407; font-weight: 600; }
     #curtain-toggle.on { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
     .on-tv { display: flex; align-items: center; gap: 8px; font-size: 13.5px; background: #e0b44c22; border: 1px solid #e0b44c66; border-radius: 8px; padding: 4px 4px 4px 10px; }
     .on-tv span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -175,7 +179,6 @@
     #banner .chip { font-size: 12.5px; border-radius: 999px; padding: 2px 4px 2px 10px; display: flex; align-items: center; gap: 6px; }
     #banner .chip.curtain { background: #e2574c33; color: #ff8a80; }
     #banner .chip.show { background: #e0b44c33; color: var(--accent); }
-    #banner .chip.frozen { background: #e0b44c33; color: var(--accent); }
     #banner .chip button { padding: 0 .5em; font-size: 12px; border-radius: 999px; }
 
     /* Barre d'outils, collée à gauche de la carte, et options de l'outil choisi */
@@ -335,13 +338,25 @@
         <div class="body">
           <div class="toggles">
             <button id="curtain-toggle" title="Passe la TV et les téléphones au noir, le temps de préparer la suite. Les joueurs ne peuvent plus bouger.">Baisser le rideau</button>
-            <button id="freeze-toggle" title="Les joueurs voient toujours la carte mais ne peuvent plus bouger leur token. Toi, tu déplaces tout normalement.">Bloquer les déplacements</button>
           </div>
           <div class="seg" id="tv-follow" title="Ce que cadre la TV">
             <button data-follow="1">Suivre les persos</button>
             <button data-follow="0">Toute la carte</button>
           </div>
           <div id="on-tv" class="on-tv" hidden><span></span><button id="tv-clear">Retirer</button></div>
+        </div>
+      </section>
+
+      <section class="block">
+        <h2>Dés d'aventure <small class="muted" id="adventure-count"></small></h2>
+        <div class="body">
+          <div class="adventure" id="adventure"></div>
+          <div class="timer-buttons">
+            <button id="adventure-pj" title="Un PJ utilise un dé blanc (s'il ne l'a pas fait depuis son téléphone) : il passe chez toi, noir">Un PJ en utilise un</button>
+            <button id="adventure-gm" title="Tu utilises un de tes dés noirs : il revient aux PJ, blanc">J'en utilise un</button>
+          </div>
+          <button id="adventure-reset" title="Début de séance : les 4 dés reviennent aux PJ, sans annonce sur la TV">Tout rendre aux PJ</button>
+          <details class="adv-help"><summary>Ce que permet un dé</summary><div class="adv-rules" id="adventure-rules"></div></details>
         </div>
       </section>
 

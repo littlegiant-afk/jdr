@@ -538,6 +538,150 @@ Object.assign(RECIPES, {
   },
 });
 
+// Tourbillon autour du token (vent d'orage...) : des arcs qui tournent en s'éloignant.
+function swirl(at, power, rgb, alpha = 0.8) {
+  return particle({
+    angle: rand(0, TAU), radius: at.s * rand(0.6, 1.1), av: rand(5, 8), rv: at.s * rand(0.5, 1.1) * Math.sqrt(power),
+    life: rand(0.7, 1.2), width: rand(1.5, 3.5) * Math.sqrt(power), length: rand(0.6, 1.2),
+    move: (p, dt) => {
+      p.angle += p.av * dt;
+      p.radius += p.rv * dt;
+      p.x = Math.cos(p.angle) * p.radius;
+      p.y = Math.sin(p.angle) * p.radius * 0.75;
+    },
+    draw: (ctx, x, y, k, p) => {
+      ctx.strokeStyle = `rgba(${rgb}, ${alpha * Math.min(1, k * 2) * Math.min(1, p.age * 6)})`;
+      ctx.lineWidth = p.width;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.ellipse(x - p.x, y - p.y, p.radius, p.radius * 0.75, 0, p.angle - p.length, p.angle);
+      ctx.stroke();
+    },
+  });
+}
+
+const NOTES = ['♪', '♫', '♩', '♬'];
+const NOTE_COLORS = ['255, 214, 107', '120, 220, 255', '255, 150, 210'];
+
+Object.assign(RECIPES, {
+  // Musique : des notes qui s'envolent en ondulant, et des ondes sonores qui s'élargissent.
+  musique: {
+    emit: 1.3, rate: 22, blend: 'source-over',
+    spawn: (at, power) => {
+      const a = rand(0, TAU), color = NOTE_COLORS[Math.random() * NOTE_COLORS.length | 0];
+      return particle({
+        x: Math.cos(a) * at.s * 0.5, y: Math.sin(a) * at.s * 0.4, vx: Math.cos(a) * rand(30, 70) * Math.sqrt(power), vy: -rand(40, 90),
+        phase: rand(0, TAU), life: rand(1.1, 1.8), size: rand(16, 26) * Math.sqrt(power), glyph: NOTES[Math.random() * NOTES.length | 0],
+        move: (p, dt) => { p.x += (p.vx + Math.sin(p.age * 6 + p.phase) * 40) * dt; p.y += p.vy * dt; },
+        draw: (ctx, x, y, k, p) => {
+          ctx.font = `bold ${p.size}px serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = `rgba(${color}, ${Math.min(1, k * 2)})`;
+          ctx.shadowColor = `rgba(${color}, 0.9)`;
+          ctx.shadowBlur = 10;
+          ctx.fillText(p.glyph, x, y);
+          ctx.shadowBlur = 0;
+        },
+      });
+    },
+    under: (ctx, at, t) => halo(ctx, at, t, '255, 200, 120', 1.6, 2, 0.3),
+    over: (ctx, at, t, fx) => {
+      for (let i = 0; i < 3; i++) ring(ctx, at, t, i * 0.35, 1, '255, 214, 107', 2.2 * fx.power, 4);
+    },
+  },
+
+  // Ombre : des volutes noires et violettes qui s'enroulent autour du token et l'assombrissent.
+  ombre: {
+    emit: 1.3, rate: 70, blend: 'source-over',
+    spawn: (at, power) => {
+      const light = Math.random() < 0.25;
+      const p = particle({
+        angle: rand(0, TAU), radius: at.s * rand(1.2, 2.2) * Math.sqrt(power), av: rand(2, 4) * (Math.random() < 0.5 ? 1 : -1),
+        rv: -at.s * rand(0.4, 0.9), life: rand(0.9, 1.5), size: at.s * rand(0.25, 0.45), min: at.s * 0.2,
+        move: (q, dt) => {
+          q.angle += q.av * dt;
+          q.radius = Math.max(q.min, q.radius + q.rv * dt);
+          q.x = Math.cos(q.angle) * q.radius;
+          q.y = Math.sin(q.angle) * q.radius * 0.8;
+        },
+        color: light ? (k, a) => `rgba(160, 100, 255, ${a * 0.8 * k})` : (k, a) => `rgba(22, 8, 36, ${a * 0.75 * Math.min(1, k * 2)})`,
+        draw: glowDot,
+      });
+      return p;
+    },
+    under: (ctx, at, t) => {
+      // L'ombre mange la lumière autour du token.
+      const k = Math.max(0, Math.min(t / 0.3, (2 - t) / 1.2, 1));
+      const r = at.s * 3;
+      const g = ctx.createRadialGradient(at.x, at.y, at.s * 0.5, at.x, at.y, r);
+      g.addColorStop(0, `rgba(10, 0, 20, ${0.55 * k})`);
+      g.addColorStop(1, 'rgba(10, 0, 20, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(at.x, at.y, r, 0, TAU);
+      ctx.fill();
+    },
+    over: (ctx, at, t) => halo(ctx, at, t, '140, 80, 255', 1.6, 1.4, 0.35),
+  },
+
+  // État Tempête : un tourbillon d'orage violet, avec des éclairs.
+  tempete: {
+    emit: 1.2, rate: 80, shake: 'shake',
+    spawn: (at, power) => swirl(at, power, '200, 130, 255'),
+    burst: (fx, at) => {
+      for (let i = 0; i < 25 * fx.power; i++) {
+        const a = rand(0, TAU), v = rand(150, 380);
+        fx.particles.push(particle({
+          vx: Math.cos(a) * v, vy: Math.sin(a) * v, drag: 3, life: rand(0.3, 0.7), size: rand(2, 4),
+          color: (k, al) => `rgba(255, 240, 180, ${al * k})`, draw: glowDot,
+        }));
+      }
+    },
+    under: (ctx, at, t) => halo(ctx, at, t, '170, 90, 255', 1.6, 2.4, 0.45),
+    over: (ctx, at, t, fx) => {
+      if (t < 0.9 && Math.random() < 0.25) {
+        bolt(ctx, at.x + rand(-1.5, 1.5) * at.s, at.y - at.s * 3, at.x + rand(-0.4, 0.4) * at.s, at.y, at.s * 0.5, 2 + fx.power, 0.85);
+      }
+    },
+  },
+
+  // État Lame : trois coups de lame froids qui tranchent l'air, et des éclats de givre.
+  lame: {
+    emit: 0, rate: 0, min: 1.1,
+    spawn: () => null,
+    burst: (fx, at) => {
+      for (let i = 0; i < 26 * fx.power; i++) {
+        const a = rand(0, TAU), v = rand(80, 260);
+        fx.particles.push(particle({
+          vx: Math.cos(a) * v, vy: Math.sin(a) * v, drag: 2.5, life: rand(0.5, 1.1), size: rand(2, 4),
+          color: (k, al) => `rgba(200, 240, 255, ${al * k})`, draw: glowDot,
+        }));
+      }
+    },
+    under: (ctx, at, t) => halo(ctx, at, t, '120, 200, 255', 1.1, 2, 0.4),
+    over: (ctx, at, t, fx) => {
+      fx.state.slashes ??= [0, 1, 2].map(i => ({ a: rand(0, Math.PI), delay: i * 0.14 }));
+      for (const { a, delay } of fx.state.slashes) {
+        const k = (t - delay) / 0.3;
+        if (k < 0 || k > 2.2) continue;
+        const grow = Math.min(1, k * 2.5), fade = k < 1 ? 1 : Math.max(0, 1 - (k - 1) / 1.2);
+        const len = at.s * 2.6, dx = Math.cos(a) * len, dy = Math.sin(a) * len;
+        ctx.strokeStyle = `rgba(230, 248, 255, ${0.95 * fade})`;
+        ctx.shadowColor = 'rgba(120, 210, 255, 1)';
+        ctx.shadowBlur = 18;
+        ctx.lineWidth = Math.max(2, at.s * 0.08) * fade;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(at.x - dx, at.y - dy);
+        ctx.lineTo(at.x - dx + 2 * dx * grow, at.y - dy + 2 * dy * grow);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+      }
+    },
+  },
+});
+
 // Secousse de la carte pour les effets qui en ont une : 'shake' (courte) ou 'quake' (longue).
 export function shake(kind, node) {
   const mode = RECIPES[kind]?.shake;

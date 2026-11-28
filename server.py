@@ -57,15 +57,17 @@ SCORES = ("physique", "social", "mental")  # les trois stats d'une fiche, en %
 PROFILE_LIMIT = 60  # compétences, dons, objets ou langues par fiche
 # Effets visuels des dons sur la TV (voir static/effects.js). Un don a celui de son champ "effet",
 # sinon celui que devine EFFECT_GUESSES d'après son nom et sa description, sinon "magie".
-EFFECTS = ("feu", "vent", "fumee", "terre", "soin", "foudre", "glace", "magie")
+EFFECTS = ("feu", "vent", "fumee", "terre", "soin", "foudre", "glace", "musique", "ombre", "magie")
 EFFECT_ALIASES = {"flamme": "feu", "air": "vent", "brume": "fumee", "fumée": "fumee", "pierre": "terre",
-                  "eclair": "foudre", "givre": "glace"}
+                  "eclair": "foudre", "givre": "glace", "son": "musique", "obscurite": "ombre"}
 EFFECT_GUESSES = [  # dans l'ordre : le premier qui correspond gagne (« Suie : déflagration de fumée » -> fumée)
     ("soin", r"\b(soign|soin|gueri|vitalite|regenere)"),
     ("fumee", r"\b(fumee|suie|brume|brouillard|nuage|cendre)"),
+    ("musique", r"\b(sonor|musi|melod|harmon|resonan|chant|flute)"),
+    ("ombre", r"\b(ombre|obscur|tenebr|voile|crepus|spectr)"),
     ("feu", r"\b(feu|flamm|brul|enflamm|combust|incend|pyro|braise)"),
     ("foudre", r"\b(foudre|eclair|electr|orage)"),
-    ("glace", r"\b(glace|givre|gel|froid)"),
+    ("glace", r"\b(glace|givre|gel|froid|boreal|cryo)"),
     ("vent", r"\b(vent|zephyr|souffle|brise|air|tempete|bourrasque)"),
     ("terre", r"\b(pierre|roc|terre|mur|tete|charge|renvers|frapp|fracass|seisme)"),
 ]
@@ -92,6 +94,7 @@ MOVE_DEFAULT = 3  # déplacement d'un nouveau perso, en cases (rayon autour de s
 MOVE_MAX = 99
 MESSAGE_LIMIT = 500  # messages gardés dans la partie (les plus anciens partent)
 MESSAGE_LENGTH = 1000
+ADVENTURE_DICE = 4  # dés d'aventure partagés : blancs chez les PJ, noirs chez le MJ (même valeur dans static/common.js)
 # Ambiance d'une carte (voir static/ambiance.js) : météo, lumière, teinte de scène.
 WEATHERS = (None, "pluie", "orage", "neige", "brume", "vent", "cendres", "lucioles")
 LIGHTS = ("jour", "crepuscule", "nuit", "souterrain")
@@ -129,11 +132,10 @@ def list_images(folder, exts=IMAGE_EXTS):
 
 
 def new_game_state():
-    # frozen : le MJ a bloqué les déplacements des joueurs
     # rolls : jets demandés par le MJ, en attente que le joueur lance les dés
     # free_dice : les joueurs peuvent lancer des dés librement depuis leur téléphone
     # presets : ambiances enregistrées par le MJ, id -> {"id", "name", "ambiance"}
-    return {"active_map": None, "show_qr": True, "frozen": False, "characters": {}, "npcs": {}, "maps": {},
+    return {"active_map": None, "show_qr": True, "characters": {}, "npcs": {}, "maps": {},
             "tv": new_tv_state(), "rolls": {}, "free_dice": True, "presets": {},
             # turn : le perso qui a la main, seul à pouvoir bouger, dans un cercle de `radius` cases autour
             # de (x, y), le centre de son token quand il a reçu la main (None tant qu'il n'est pas posé).
@@ -141,7 +143,10 @@ def new_game_state():
             "turn": None,
             # messages : secrets du MJ à un joueur, et ses réponses ({"id", "character_id", "from": "gm" ou
             # "player", "text", "time"}), du plus ancien au plus récent
-            "messages": []}
+            "messages": [],
+            # adventure : dés d'aventure blancs, chez les PJ ; les autres (ADVENTURE_DICE - adventure)
+            # sont noirs, chez le MJ. Un dé utilisé change de camp.
+            "adventure": ADVENTURE_DICE}
 
 
 def new_tv_state():
@@ -267,6 +272,7 @@ def new_character(cid, name, portrait):
         # quand), donnés par le MJ et perdus une fois utilisés.
         "advantage": False, "disadvantage": False,
         "move": MOVE_DEFAULT,  # cases qu'il peut parcourir quand il a la main (rayon autour de son départ)
+        "state": None,  # état choisi parmi ceux de sa fiche (profile["etats"]), ou None
     }
 
 
@@ -392,18 +398,35 @@ def parse_cost_text(value, field):
     return found.get("psy"), found.get("pv"), False
 
 
+DICE_RE = re.compile(r"(\d*)\s*d\s*(\d+)", re.IGNORECASE)  # « 1D4 », « 2d6 », « d8 »
+
+
+def heal_dice(value):
+    """« 1D4 » -> "1D4" (soin aux dés : le serveur lance les dés), ou None si ce n'en est pas un."""
+    match = isinstance(value, str) and DICE_RE.fullmatch(value.strip())
+    if not match:
+        return None
+    n, faces = int(match[1] or 1), int(match[2])
+    if not 1 <= n <= 10 or faces not in DICE:
+        raise ValueError(f"dés de soin impossibles : {value!r}")
+    return f"{n}D{faces}"
+
+
 def parse_heal(item, description, field):
-    """PV rendus par un don de soin : un nombre, "X" (autant que ce que le joueur dépense) ou 0.
-    Pris dans "soin" s'il y est, sinon dans la description (« Soigne X PV... », « soigne 2 pv »)."""
+    """PV rendus par un don de soin : un nombre, "X" (autant que ce que le joueur dépense), des dés
+    ("1D4" : lancés au moment du soin) ou 0. Pris dans "soin" s'il y est, sinon dans la description
+    (« Soigne X PV... », « soigne 2 pv », « 1D4 soin », « soigne 1d6 »)."""
     heal = item.get("soin")
     if heal is None:
-        match = re.search(r"\bsoigne\s+(\d+|x)\s*pv\b", plain(description))
+        words = plain(description)
+        match = (re.search(r"\bsoigne\s+(\d*d\d+|\d+|x)\b", words)
+                 or re.search(r"\b(\d*d\d+)\s*(?:pv\s*)?(?:de\s+)?soin\b", words))
         heal = match[1].upper() if match else 0
     elif heal is True:
         heal = "X"
     elif heal is False:
         heal = 0
-    return sheet_cost(heal, field)
+    return heal_dice(heal) or sheet_cost(heal, field)
 
 
 def parse_gift(item, field):
@@ -420,6 +443,7 @@ def parse_gift(item, field):
             "cout_pv": sheet_cost(item.get("cout_pv", hp), f"{field} : cout_pv"),
             "soin": parse_heal(item, description, f"{field} : soin"),
             "effet": parse_effect(item, name, description, f"{field} : effet"),
+            "etats": parse_states(description),
             "passif": bool(item.get("passif", passive))}
 
 
@@ -440,6 +464,58 @@ def gift_power(gift, amount):
     """Force de l'effet visuel, de 0.8 à 3 selon ce que coûte le don (X compris, avant le Focus)."""
     spent = sum(amount if cost == "X" else cost for cost in (gift["cout_psy"], gift["cout_pv"]))
     return round(min(3.0, 0.8 + 0.25 * spent), 2)
+
+
+# États d'un perso, décrits dans un de ses dons : « État Tempête (Émotions brutes) : Bonus +20% Social,
+# Malus -10% Mental, Style agressif. État Lame (Froideur clinique) : Bonus +10% Mental, ... ».
+STATE_RE = re.compile(r"[ÉéEe]tat\s+([^\s(:.,]+)\s*(?:\(([^)]*)\))?\s*:\s*(.*?)(?=[ÉéEe]tat\s+[^\s(:.,]+\s*(?:\([^)]*\))?\s*:|$)", re.S)
+STATE_MOD_RE = re.compile(r"(Bonus|Malus)\s*([+\-−]?)\s*(\d+)\s*%\s*(?:(?:de|en|à|au|aux)\s+)?(Physique|Social|Mental)\s*,?\s*", re.I)
+
+
+def parse_states(description):
+    """États décrits par un don (au moins deux), sinon None : [{"nom", "detail", "mods", "texte"}],
+    mods : {"social": 20, "mental": -10} (ajoutés tout seuls aux jets sur ces stats)."""
+    states = []
+    for name, detail, body in STATE_RE.findall(description):
+        mods = {}
+        for word, _, value, stat in STATE_MOD_RE.findall(body):
+            mods[plain(stat)] = int(value) * (-1 if plain(word) == "malus" else 1)
+        texte = STATE_MOD_RE.sub("", body).strip(" ,.;")
+        states.append({"nom": name.strip()[:30], "detail": detail.strip()[:60], "mods": mods, "texte": texte[:200]})
+    names = [plain(s["nom"]) for s in states]
+    return states if len(states) >= 2 and len(set(names)) == len(names) else None
+
+
+def link_passives(gifts):
+    """Passif qui rend des PV quand un autre don est utilisé (« Chaque fois que Kaël utilise
+    Résonance apaisante, il récupère également 1 PV ») : noté sur ce don ("bonus_pv", "bonus_de")."""
+    for passive in (g for g in gifts if g["passif"]):
+        match = re.search(r"utilise\s+(.+?)\s*,?\s+(?:il|elle|iel)?\s*recupere\s+(?:egalement\s+|aussi\s+)?(\d+)\s*pv",
+                          plain(passive["description"]))
+        if not match:
+            continue
+        for gift in gifts:
+            if not gift["passif"] and plain(gift["nom"]) == match[1].strip():
+                gift["bonus_pv"], gift["bonus_de"] = int(match[2]), passive["nom"]
+    return gifts
+
+
+def roll_heal(heal, amount):
+    """PV rendus par un soin, et les dés lancés ([{"die", "value"}], vide sans dés)."""
+    if heal == "X":
+        return amount, []
+    dice = heal_dice(heal) if isinstance(heal, str) else None
+    if not dice:
+        return heal, []
+    n, faces = (int(v) for v in dice.split("D"))
+    rolls = [{"die": faces, "value": secrets.randbelow(faces) + 1} for _ in range(n)]
+    return sum(r["value"] for r in rolls), rolls
+
+
+def state_of(character):
+    """État actuel du perso ({"nom", "detail", "mods", "texte"}), ou None."""
+    states = (character.get("profile") or {}).get("etats") or []
+    return next((s for s in states if s["nom"] == character.get("state")), None)
 
 
 def gift_amount(gift, amount):
@@ -477,6 +553,7 @@ def parse_profile(data):
     languages = data.get("langues")
     if isinstance(languages, str):
         languages = [part for part in languages.split(",")]
+    gifts = link_passives(sheet_list(data, "dons", parse_gift))
     return {
         "nom": sheet_text(data.get("nom"), 60, "nom"),
         "race": sheet_text(data.get("race"), 120, "race"),
@@ -492,7 +569,9 @@ def parse_profile(data):
         "histoire": sheet_text(data.get("histoire"), 4000, "histoire"),
         "langues": [t for t in sheet_list({"langues": languages}, "langues", lambda v, f: sheet_text(v, 60, f)) if t],
         "competences": sheet_list(data, "competences", parse_skill),
-        "dons": sheet_list(data, "dons", parse_gift),
+        "dons": gifts,
+        # États du perso (Tempête / Lame...), décrits par un de ses dons : il en change sur sa fiche.
+        "etats": next((g["etats"] for g in gifts if g["etats"]), None),
         "equipement": sheet_list(data, "equipement", parse_gear),
     }
 
@@ -775,6 +854,7 @@ class Game:
             return
         state = {**new_game_state(), **self.read_save(sid)["state"]}
         state.pop("timer", None)  # le chronomètre n'existe plus
+        state.pop("frozen", None)  # ni le blocage des déplacements (remplacé par le tour de jeu)
         self.save()  # on range d'abord la partie en cours
         # Parties créées avec une version plus ancienne : on complète ce qui manque.
         for key, default in new_tv_state().items():
@@ -899,6 +979,9 @@ class Game:
                     character["move"] = profile["deplacement"]
         if profile and self.add_sheet_items(character, profile):
             changed = True
+        if character["state"] is not None and state_of(character) is None:
+            character["state"] = None  # sa fiche n'a plus cet état
+            changed = True
         return changed
 
     @staticmethod
@@ -967,8 +1050,8 @@ class Game:
             },
             "show_qr": state["show_qr"],
             "tv": state["tv"],
-            "frozen": state["frozen"],
             "free_dice": state["free_dice"],
+            "adventure": state["adventure"],  # dés d'aventure des PJ (blancs) ; les autres sont au MJ
             "turn": state["turn"],  # qui a la main (le seul joueur qui peut bouger), et son cercle
             # Messages secrets : un téléphone ne reçoit que ceux de son perso (la TV, aucun).
             "messages": [m for m in state["messages"] if m["character_id"] == own] if own else [],
@@ -1081,6 +1164,8 @@ class Game:
                 self.add_message(client["character_id"], "player", msg["text"])
                 self.schedule_save()
                 await self.broadcast_state()
+        elif kind == "adventure" and client["role"] in ("player", "gm"):
+            await self.use_adventure(ws, client, msg)
         elif kind == "free_roll" and client["role"] == "player":
             await self.free_roll(ws, client, msg)
         elif kind == "fx" and client["role"] == "gm":
@@ -1099,9 +1184,19 @@ class Game:
             if client["role"] == "gm" or (client["role"] == "player" and client["character_id"] == cid):
                 event = getattr(self, f"sheet_{kind}")(character, msg)
                 self.schedule_save()
-                if event:  # à annoncer à tous les écrans (don utilisé...)
+                if event:  # à annoncer à tous les écrans (don utilisé, état...)
                     payload = json.dumps(event, ensure_ascii=False)
                     await asyncio.gather(*(self.send(other, payload) for other in list(self.clients)))
+                    # Soin aux dés : les dés roulent sur la TV, comme un jet.
+                    for d in event.get("dice") or []:
+                        result = {
+                            "type": "roll", "id": secrets.token_hex(6), "character_id": character["id"], "name": character["name"],
+                            "label": f"{event['gift']} : soin de {event['target_name']}", "die": d["die"], "base_target": None,
+                            "target": None, "show_target": True, "posture": None, "crit": None, "advantage": False,
+                            "disadvantage": False, "value": d["value"], "outcome": None, "secret": False, "free": True,
+                        }
+                        self.remember_roll(result)
+                        await self.send_roll(result)
                 await self.broadcast_state()
         elif client["role"] == "gm" and isinstance(kind, str) and hasattr(self, f"op_{kind}"):
             getattr(self, f"op_{kind}")(msg)
@@ -1122,8 +1217,8 @@ class Game:
                 return
             turn = self.state["turn"]
             playing = turn and turn["character_id"] == token["character_id"] and turn["map"] == name and turn["x"] is not None
-            if self.state["frozen"] or self.state["tv"]["curtain"] or not playing:
-                # Déplacements bloqués par le MJ, ou ce n'est pas son tour : le token revient à sa place.
+            if self.state["tv"]["curtain"] or not playing:
+                # Rideau baissé, ou ce n'est pas son tour : le token revient à sa place.
                 await self.send(ws, json.dumps({"type": "move", "map": name, "id": token["id"], "x": token["x"], "y": token["y"]}))
                 return
         x, y = num(msg["x"]), num(msg["y"])
@@ -1238,6 +1333,37 @@ class Game:
         payload = json.dumps({"type": "fx", "kind": effect, "map": name, "x": x, "y": y})
         public = name == self.state["active_map"] and (screen or self.revealed(name, x, y))
         await asyncio.gather(*(self.send(ws, payload) for ws, c in list(self.clients.items()) if c["role"] == "gm" or public))
+
+    async def use_adventure(self, ws, client, msg):
+        """Un dé d'aventure change de camp. Un joueur utilise un dé blanc des PJ : il passe au MJ, noir.
+        Le MJ utilise un de ses dés noirs (side "gm") : il revient aux PJ, blanc. Le MJ peut aussi
+        dépenser un dé des PJ à leur place (side "pj"). Tous les écrans l'annoncent."""
+        white = self.state["adventure"]
+        if client["role"] == "gm":
+            side, character = ("gm" if msg.get("side") == "gm" else "pj"), None
+            name = "Le MJ" if side == "gm" else "Le groupe"
+        else:
+            side, character = "pj", self.state["characters"].get(client["character_id"])
+            if not character:
+                return
+            name = character["name"]
+        if side == "pj" and white <= 0 or side == "gm" and white >= ADVENTURE_DICE:
+            reason = ("Les PJ n'ont plus de dé d'aventure : ils sont tous chez le MJ." if side == "pj"
+                      else "Le MJ n'a pas de dé d'aventure : ils sont tous chez les PJ.")
+            await self.send(ws, json.dumps({"type": "adventure_refused", "reason": reason}, ensure_ascii=False))
+            return
+        white += -1 if side == "pj" else 1
+        self.state["adventure"] = white
+        event = {"type": "adventure", "side": side, "character_id": character["id"] if character else None,
+                 "name": name, "white": white, "total": ADVENTURE_DICE}
+        payload = json.dumps(event, ensure_ascii=False)
+        await asyncio.gather(*(self.send(other, payload) for other in list(self.clients)))
+        self.schedule_save()
+        await self.broadcast_state()
+
+    def op_adventure_reset(self, msg):
+        """Début de séance : les dés d'aventure reviennent tous aux PJ."""
+        self.state["adventure"] = ADVENTURE_DICE
 
     async def free_roll(self, ws, client, msg):
         """Un joueur lance un dé librement (si le MJ le permet), au plus un toutes les 5 secondes."""
@@ -1459,8 +1585,8 @@ class Game:
         if not isinstance(index, int) or not 0 <= index < len(gifts) or gifts[index]["nom"] != msg.get("name"):
             raise ValueError("don inconnu (la fiche a peut-être changé)")
         gift = gifts[index]
-        if gift["passif"]:
-            raise ValueError("un don passif ne s'utilise pas")
+        if gift["passif"] or gift.get("etats"):
+            raise ValueError("ce don ne s'utilise pas (passif, ou un état à choisir)")
         amount = gift_amount(gift, msg.get("amount"))
         psy, hp = gift_cost(gift, character["posture"], amount)
         if psy > character["psy"]:
@@ -1473,11 +1599,18 @@ class Game:
                 raise ValueError("choisis qui soigner")
         character["psy"] -= psy
         character["hp"] = max(0, character["hp"] - hp)
-        healed = 0
+        healed, dice = 0, []
         if target:
+            heal, dice = roll_heal(gift["soin"], amount)
             before = target["hp"]
-            target["hp"] = min(target["hp_max"], target["hp"] + (amount if gift["soin"] == "X" else gift["soin"]))
+            target["hp"] = min(target["hp_max"], target["hp"] + heal)
             healed = target["hp"] - before
+        # Passif qui lui rend des PV quand il utilise ce don (Mélodie Nourricière...).
+        bonus = 0
+        if gift.get("bonus_pv"):
+            before = character["hp"]
+            character["hp"] = min(character["hp_max"], character["hp"] + gift["bonus_pv"])
+            bonus = character["hp"] - before
         # Coût annoncé : « −2 psy (Focus) » quand la posture l'a réduit, « gratuit (Focus) » à 0.
         focus = character["posture"] == "focus" and gift["cout_psy"] != 0
         psy_text = f"−{psy} psy" if psy else "gratuit" if focus else ""
@@ -1487,7 +1620,23 @@ class Game:
                 "gift": gift["nom"], "description": description, "cost": cost, "amount": amount,
         "effect": gift["effet"], "power": gift_power(gift, amount),
                 "target_id": target["id"] if target else None, "target_name": target["name"] if target else None,
-                "healed": healed}
+                "healed": healed, "heal_dice": gift["soin"] if dice else None, "dice": dice,
+                "bonus": f"{character['name']} +{bonus} PV ({gift['bonus_de']})" if gift.get("bonus_pv") else None}
+
+    def sheet_state(self, character, msg):
+        """Le joueur (ou le MJ) change l'état de son perso (Tempête / Lame...) : tous les écrans
+        l'annoncent, et ses bonus et malus comptent dans les jets sur une stat."""
+        states = (character["profile"] or {}).get("etats") or []
+        value = msg.get("state")
+        if value is not None and not any(s["nom"] == value for s in states):
+            raise ValueError(f"état inconnu : {value!r}")
+        if value == character["state"]:
+            return None
+        character["state"] = value
+        state = state_of(character)
+        return {"type": "state_change", "character_id": character["id"], "name": character["name"], "state": value,
+                "detail": state["detail"] if state else "", "texte": state["texte"] if state else "",
+                "mods": state["mods"] if state else {}}
 
     def sheet_item_add(self, character, msg):
         item = msg["item"]
@@ -1588,9 +1737,6 @@ class Game:
                 m["title"] = text(value, 80).strip()
             elif key == "cell":
                 m["grid"]["size"] = max(num(value), 5)
-
-    def op_freeze(self, msg):
-        self.state["frozen"] = bool(msg["value"])
 
     def op_tv(self, msg):
         tv = self.state["tv"]
@@ -1880,8 +2026,12 @@ class Game:
                 if profile.get(stat) is None:
                     continue
                 found = next((s for s in profile["competences"] if plain(s["nom"]) == plain(skill)), None) if skill else None
+                state = state_of(self.state["characters"][cid])
                 details[cid] = {"stat": stat, "value": profile[stat], "skill": found["nom"] if found else None,
-                                "bonus": found["bonus"] if found else 0, "modifier": modifier}
+                                "bonus": found["bonus"] if found else 0, "modifier": modifier,
+                                # Son état (Tempête, Lame...) : bonus ou malus sur cette stat.
+                                "state": state["nom"] if state and state["mods"].get(stat) else None,
+                                "state_bonus": state["mods"].get(stat, 0) if state else 0}
             cids = list(details)
             label = label or " · ".join(part for part in (stat.capitalize(), skill) if part)
         if not cids:
@@ -1892,7 +2042,7 @@ class Game:
             detail = details.get(cid)
             self.state["rolls"][rid] = {
                 "id": rid, "character_id": cid, "label": label, "die": die, "show_target": show,
-                "target": max(0, min(100, detail["value"] + detail["bonus"] + detail["modifier"])) if detail else target,
+                "target": max(0, min(100, detail["value"] + detail["bonus"] + detail["modifier"] + detail["state_bonus"])) if detail else target,
                 "detail": detail,
                 "disadvantage": disadvantage and self.state["characters"][cid]["disadvantage"],
                 "created": now + i / 1000,

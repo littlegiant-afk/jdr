@@ -2,7 +2,7 @@
 // et gère le zoom / déplacement à la souris (molette, glisser) et au doigt (pincer, glisser).
 // Toutes les positions sont en pixels de l'image de la carte.
 
-import { el, svg, throttle, portraitUrl, POSTURES } from './common.js';
+import { el, svg, throttle, portraitUrl, POSTURES, stateLook } from './common.js';
 import { FogArea } from './fog.js';
 import { Walls, blocksMove, blocksSight, isOpening, reachThrough, wallMargin } from './sight.js';
 import { DECOR, DecorLayer } from './decor.js';
@@ -498,11 +498,12 @@ export class Board {
   }
 
   renderToken(key, t) {
-    // Enfants : visage, barres, posture, avantage, désavantage, nom (le nom doit rester le dernier).
+    // Enfants : visage, barres, posture, avantage, désavantage, état, nom (le nom doit rester le dernier).
     const node = this.element(key, 'token', n => {
       el('div', 'face', n); el('div', 'bars', n); el('div', 'posture', n);
       Object.assign(el('div', 'mod adv', n), { textContent: '✚', title: 'Avantage : +10 % sur un jet', hidden: true });
       Object.assign(el('div', 'mod dis', n), { textContent: '▬', title: 'Désavantage : −10 % sur un jet', hidden: true });
+      Object.assign(el('div', 'state', n), { hidden: true });
       el('div', 'label', n);
     });
     // Au-dessus de l'obscurité : les persos dont on suit la vision (tous si on n'en suit aucune).
@@ -535,6 +536,15 @@ export class Board {
     const owner = this.owner(t);
     this.renderMod(node.children[3], !!owner.advantage);
     this.renderMod(node.children[4], !!owner.disadvantage);
+    // État du perso (Tempête, Lame...), en haut à droite.
+    const badge = node.children[5];
+    badge.hidden = !owner.state;
+    if (owner.state) {
+      const look = stateLook(owner.state);
+      badge.textContent = look.icon;
+      badge.title = owner.state;
+      badge.style.setProperty('--c', look.color);
+    }
     node.classList.toggle('hidden-token', !!t.hidden);
     // PV (ceux d'un perso, ou d'un PNJ chez le MJ) : à terre, ou en danger (25 % ou moins).
     const life = this.owner(t);

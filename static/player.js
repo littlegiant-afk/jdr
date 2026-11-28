@@ -1,7 +1,7 @@
 // Écran du téléphone d'un joueur : choisir son perso, puis déplacer son token.
 
 import { Board } from './board.js';
-import { $, connect, EFFECTS, el, giftText, oddsText, playerColor, portraitUrl, POSTURES, postureLine, postureSeg, rollDetailText, rollOdds, sheetUrl, storage, turnRange } from './common.js';
+import { $, adventureText, renderAdventureRules, connect, EFFECTS, el, giftText, renderAdventure, stateLook, stateModsText, oddsText, playerColor, portraitUrl, POSTURES, postureLine, postureSeg, rollDetailText, rollOdds, sheetUrl, storage, turnRange } from './common.js';
 import { DICE, OUTCOMES, rollDice } from './dice.js';
 import { renderInventory, renderProfile, renderStats } from './sheet.js';
 import { canReachDoor } from './sight.js';
@@ -24,7 +24,7 @@ net.onOpen = () => net.send({ type: 'claim', character_id: me });
 
 const board = new Board($('#viewport'), {
   // Son token, et seulement quand le MJ lui a donné la main.
-  canDrag: t => !!me && t.character_id === me && myTurn() && !view.frozen && !view.tv.curtain,
+  canDrag: t => !!me && t.character_id === me && myTurn() && !view.tv.curtain,
   limit: t => (t.character_id === me ? turnRange(view.turn, view.map?.name, view.map?.grid, view.characters) : null),
   isMine: t => !!me && t.character_id === me,
   blockFog: true,
@@ -38,8 +38,7 @@ const board = new Board($('#viewport'), {
       setPinging(false);
     } else if (kind === 'door') toggleDoor(id);
     else if (kind === 'token' && view.map?.tokens[id]?.character_id === me) {
-      if (view.frozen) toast('Le MJ a bloqué les déplacements pour le moment.');
-      else if (!myTurn()) toast("Ce n'est pas ton tour : attends que le MJ te donne la main.");
+      if (!myTurn()) toast("Ce n'est pas ton tour : attends que le MJ te donne la main.");
     }
   },
 });
@@ -97,18 +96,28 @@ function onMessage(msg) {
     giftFeedback(msg.effect);
   } else if (msg.type === 'gift' && msg.target_id === me) {
     toast(`${msg.name} te soigne : +${msg.healed} PV`);
+  } else if (msg.type === 'state_change' && msg.character_id === me && msg.state) {
+    const look = stateLook(msg.state);
+    toast(`${look.icon} ${msg.state}${Object.keys(msg.mods ?? {}).length ? ` : ${stateModsText(msg.mods)}` : ''}`);
+    giftFeedback(null, look.color);
   } else if (msg.type === 'roll_refused') {
     if (rollCard?.free) closeRollCard();
+    toast(msg.reason);
+  } else if (msg.type === 'adventure') {
+    const mine = !!me && msg.character_id === me;
+    toast(`🎲 ${mine ? 'Tu utilises' : `${msg.name} utilise`} un dé d'aventure : ${msg.side === 'pj' ? 'il passe au MJ' : 'il revient aux PJ'}.`);
+    if (mine) try { navigator.vibrate?.([60, 40, 120]); } catch { /* pas de vibreur */ }
+  } else if (msg.type === 'adventure_refused') {
     toast(msg.reason);
   }
 }
 
 // Retour sur le téléphone quand on utilise un don : une vibration et un éclair de la couleur de
 // l'effet (orange pour le feu...). La vibration ne marche pas sur iPhone.
-function giftFeedback(effect) {
+function giftFeedback(effect, color = null) {
   try { navigator.vibrate?.([60, 40, 120]); } catch { /* pas de vibreur */ }
   const flash = el('div', 'gift-flash', document.body);
-  flash.style.setProperty('--c', EFFECTS[effect]?.color ?? '#e0b44c');
+  flash.style.setProperty('--c', color ?? EFFECTS[effect]?.color ?? '#e0b44c');
   setTimeout(() => flash.remove(), 800);
 }
 
@@ -122,7 +131,7 @@ function renderTurn(playing) {
   const turn = view.turn;
   const c = turn && view.characters[turn.character_id];
   const cases = turn ? `${turn.radius} case${turn.radius > 1 ? 's' : ''}` : '';
-  bar.hidden = !playing || !me || !view.map || !c || view.frozen || view.tv.curtain;
+  bar.hidden = !playing || !me || !view.map || !c || view.tv.curtain;
   if (c) {
     bar.style.setProperty('--c', playerColor(view.characters, c.id));
     bar.classList.toggle('mine', c.id === me);
@@ -208,6 +217,22 @@ $('#reply-form').onsubmit = e => {
   $('#reply-text').value = '';
 };
 
+// États du perso (Tempête / Lame...) : boutons en bas de l'écran, au-dessus de la posture, s'il en a.
+function renderStateSeg(c) {
+  const box = $('#state-seg');
+  const states = c.profile?.etats ?? [];
+  box.hidden = !states.length;
+  box.replaceChildren();
+  for (const s of states) {
+    const look = stateLook(s.nom);
+    const b = el('button', s.nom === c.state ? 'on' : '', box);
+    b.style.setProperty('--c', look.color);
+    b.textContent = `${look.icon} ${s.nom}`;
+    b.title = [s.detail, stateModsText(s.mods)].filter(Boolean).join(' · ');
+    b.onclick = () => { if (s.nom !== c.state) sendSheet('state', { state: s.nom }); };
+  }
+}
+
 function choose(id) {
   me = id;
   storage('jdr.character', id);
@@ -231,6 +256,7 @@ function renderSheet(c) {
   renderStats($('#stats'), c, sendSheet);
   $('#posture').replaceChildren();
   postureSeg($('#posture'), c.posture, setPosture, { effect: false });
+  renderStateSeg(c);
   const mods = $('#mods');
   mods.replaceChildren();
   if (c.advantage) Object.assign(el('span', 'mod adv', mods), { textContent: '✚ Avantage', title: '+10 % sur un jet, quand tu veux : coche-le sur la carte du jet' });
@@ -298,6 +324,9 @@ function render() {
     $('#me-name').replaceChildren(c.name);
     if (view.map && !myToken()) el('small', '', $('#me-name')).textContent = "Pas encore sur la carte";
     renderSheet(c);
+    renderAdventureCard();
+  } else {
+    $('#adventure-card').hidden = true;
   }
 
   // Rideau du MJ : par-dessus la carte (la fiche et le choix du perso restent au-dessus).
@@ -308,7 +337,6 @@ function render() {
   }
   $('#curtain h1').textContent = view.game ?? '';
   $('#curtain-sheet').hidden = !me;
-  $('#frozen').hidden = !playing || !me || !view.map || !view.frozen || view.tv.curtain;
 
   renderRollCard(playing);
 
@@ -405,6 +433,25 @@ function freeRoll(sides) {
   card.hidden = false;
   net.send({ type: 'free_roll', die: sides });
 }
+
+// Dés d'aventure : les petits dés dans la barre du haut ; les toucher ouvre la carte pour en
+// utiliser un (il passe au MJ).
+function renderAdventureCard() {
+  const white = view.adventure;
+  renderAdventure($('#open-adventure .adventure'), white);
+  renderAdventure($('#adventure-big'), white);
+  renderAdventureRules($('#adventure-rules'));
+  $('#adventure-count').textContent = adventureText(white);
+  const use = $('#adventure-use');
+  use.disabled = white <= 0;
+  use.textContent = white > 0 ? "Utiliser un dé (il passe au MJ)" : 'Plus aucun dé chez les PJ';
+}
+$('#open-adventure').onclick = () => { $('#adventure-card').hidden = false; };
+$('#adventure-close').onclick = () => { $('#adventure-card').hidden = true; };
+$('#adventure-use').onclick = () => {
+  $('#adventure-card').hidden = true;
+  net.send({ type: 'adventure' });
+};
 
 $('#open-dice').onclick = openDicePicker;
 $('#dice-cancel').onclick = () => { $('#dice-picker').hidden = true; };

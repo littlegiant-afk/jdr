@@ -2,7 +2,7 @@
 // barres de PV et de psy, fiche du perso (venue de son JSON) et inventaire (où arrive aussi
 // l'équipement de sa fiche).
 
-import { EFFECTS, el, giftCost, giftCostText, giftMaxAmount, giftNeedsAmount, SCORES, uid } from './common.js';
+import { EFFECTS, el, giftCost, giftCostText, giftMaxAmount, giftNeedsAmount, SCORES, stateLook, stateModsText, stateOf, uid } from './common.js';
 
 export const STATS = [['hp', 'PV'], ['psy', 'Psy']];
 
@@ -160,11 +160,15 @@ export function renderProfile(parent, character, send, { party = [] } = {}) {
   const id = [p.race, p.niveau != null ? `Niveau ${p.niveau}` : ''].filter(Boolean).join(' · ');
   if (id) el('p', 'profile-id', parent).textContent = id;
 
+  // Stats, corrigées par son état (Tempête : Social 45 % → 65 %).
+  const state = stateOf(character);
   const scores = el('div', 'profile-scores', parent);
   for (const [key, label] of SCORES) {
     const box = el('div', '', scores);
     el('span', '', box).textContent = label;
-    el('b', '', box).textContent = p[key] != null ? `${p[key]} %` : '—';
+    const mod = p[key] != null ? state?.mods[key] ?? 0 : 0;
+    el('b', mod > 0 ? 'up' : mod < 0 ? 'down' : '', box).textContent = p[key] != null ? `${Math.max(0, Math.min(100, p[key] + mod))} %` : '—';
+    if (mod) el('small', '', box).textContent = `${p[key]} ${mod < 0 ? '−' : '+'} ${Math.abs(mod)} ${state.nom}`;
   }
 
   if (p.competences.length) {
@@ -182,6 +186,7 @@ export function renderProfile(parent, character, send, { party = [] } = {}) {
     el('h2', '', parent).textContent = 'Dons';
     const list = el('ul', 'profile-list gifts', parent);
     p.dons.forEach((gift, index) => {
+      if (gift.etats) return stateCard(list, gift, character, send);
       const li = el('li', gift.passif ? 'passive' : '', list);
       el('b', '', li).textContent = gift.passif || !EFFECTS[gift.effet] ? gift.nom : `${EFFECTS[gift.effet].icon} ${gift.nom}`;
       el('span', 'tag', li).textContent = giftCostText(gift, character.posture);
@@ -284,7 +289,9 @@ function giftPicker(gift, index, character, party, send) {
         const b = el('button', c.id === target ? 'on' : '', allies);
         b.type = 'button';
         b.textContent = c.id === character.id ? `${c.name} (moi)` : c.name;
-        if (c.hp_max) el('small', '', b).textContent = `${c.hp} / ${c.hp_max} PV → ${Math.min(c.hp_max, c.hp + heal)}`;
+        // Soin aux dés (« 1D4 ») : les dés sont lancés au moment du soin.
+        if (c.hp_max) el('small', '', b).textContent = typeof heal === 'string'
+          ? `${c.hp} / ${c.hp_max} PV + ${heal}` : `${c.hp} / ${c.hp_max} PV → ${Math.min(c.hp_max, c.hp + heal)}`;
         b.onclick = () => { target = c.id; update(); };
       }
     }
@@ -294,4 +301,29 @@ function giftPicker(gift, index, character, party, send) {
     go.disabled = max < 1 || psy > character.psy || (gift.soin && !target);
   }
   update();
+}
+
+// Don qui décrit les états du perso (Tempête / Lame...) : un bouton par état pour en changer, avec
+// ses bonus et malus (comptés tout seuls dans les jets sur une stat) et son style.
+function stateCard(list, gift, character, send) {
+  const li = el('li', 'states', list);
+  el('b', '', li).textContent = gift.nom;
+  const current = stateOf(character);
+  el('span', 'tag', li).textContent = current ? `${stateLook(current.nom).icon} ${current.nom}` : 'À choisir';
+  const seg = el('div', 'state-seg', li);
+  for (const s of gift.etats) {
+    const look = stateLook(s.nom);
+    const b = el('button', s.nom === character.state ? 'on' : '', seg);
+    b.type = 'button';
+    b.style.setProperty('--c', look.color);
+    el('span', 'icon', b).textContent = look.icon;
+    el('span', '', b).textContent = s.nom;
+    b.title = [s.detail, stateModsText(s.mods), s.texte].filter(Boolean).join(' · ');
+    b.onclick = () => { if (s.nom !== character.state) send('state', { state: s.nom }); };
+  }
+  for (const s of gift.etats) {
+    const line = el('p', s.nom === character.state ? 'on' : '', li);
+    el('b', '', line).textContent = `${stateLook(s.nom).icon} ${s.nom}${s.detail ? ` (${s.detail})` : ''} : `;
+    line.append([stateModsText(s.mods), s.texte].filter(Boolean).join(' · '));
+  }
 }

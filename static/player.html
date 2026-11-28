@@ -62,6 +62,8 @@
     }
     #sheet > * { pointer-events: auto; }
     #posture { flex-basis: 100%; }
+    #state-seg { flex-basis: 100%; margin-top: 0; }
+    #state-seg button:not(.on) { background: #000a; backdrop-filter: blur(4px); }
     /* Les messages passent au-dessus de la posture et des barres, sans les cacher */
     #toast { bottom: calc(env(safe-area-inset-bottom, 0px) + 175px); max-width: calc(100% - 24px); text-align: center; white-space: normal; }
     #posture button:not(.on) { background: #000a; backdrop-filter: blur(4px); }
@@ -112,23 +114,6 @@
     #your-turn h1 { margin: 0; font-size: 38px; color: #fff; text-shadow: 0 2px 16px var(--c); }
     #your-turn p { margin: .3em 0 0; color: #fff; font-size: 17px; }
     @keyframes your-turn { 0% { opacity: 0; transform: scale(1.2); } 15%, 75% { opacity: 1; transform: none; } 100% { opacity: 0; } }
-    /* Déplacements bloqués par le MJ, sous la barre du haut */
-    #frozen {
-      position: fixed;
-      top: calc(env(safe-area-inset-top, 0px) + 62px);
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 10;
-      padding: .35em .9em;
-      border-radius: 99px;
-      background: #000c;
-      border: 1px solid #e0b44c88;
-      color: #e0b44c;
-      font-size: 13px;
-      font-weight: 600;
-      white-space: nowrap;
-      pointer-events: none;
-    }
 
     /* Rideau du MJ : écran au noir, la fiche reste accessible */
     #curtain {
@@ -173,10 +158,19 @@
     .adv-check input { width: 22px; height: 22px; accent-color: #3fae5c; }
     #roll-card .sub { margin: 0; color: var(--muted); font-size: 14px; }
 
-    /* Lancer libre : choix du dé */
-    #dice-picker { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; background: #000c; backdrop-filter: blur(4px); animation: fade-in .3s both; }
-    #dice-picker .card { width: 100%; max-width: 420px; background: var(--panel); border: 2px solid var(--accent); border-radius: 18px; padding: 20px 18px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
-    #dice-picker h2 { margin: 0; font-size: 22px; }
+    /* Lancer libre : choix du dé ; dés d'aventure */
+    #dice-picker, #adventure-card { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; background: #000c; backdrop-filter: blur(4px); animation: fade-in .3s both; }
+    #dice-picker .card, #adventure-card .card { width: 100%; max-width: 420px; background: var(--panel); border: 2px solid var(--accent); border-radius: 18px; padding: 20px 18px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
+    #dice-picker h2, #adventure-card h2 { margin: 0; font-size: 22px; }
+    #adventure-card .adventure { font-size: 56px; justify-content: center; gap: 12px; margin: 6px 0; }
+    #adventure-card .card { max-height: 100%; overflow-y: auto; }
+    #adventure-card p { margin: 0; color: var(--muted); font-size: 14px; }
+    #adventure-card .adv-rules { font-size: 15px; padding: 10px 12px; border-radius: 12px; background: #0004; }
+    #adventure-card .adv-rules .adv-rule { color: var(--text, #ece6d6); }
+    #adventure-card #adventure-count { color: var(--text, #ece6d6); font-size: 17px; font-weight: 700; }
+    #adventure-card button { font-size: 17px; padding: .7em; }
+    #adventure-card button:disabled { opacity: .4; cursor: default; }
+    #open-adventure .adventure { font-size: 15px; gap: 3px; }
     .dice-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
     .dice-grid button { aspect-ratio: 1; font-size: 20px; font-weight: 800; padding: 0; border-radius: 14px; }
     .dice-grid button.wide { grid-column: span 2; aspect-ratio: auto; }
@@ -204,16 +198,17 @@
       <div id="me-name"></div>
       <span id="me-swap" aria-hidden="true">⇄</span>
     </button>
+    <button id="open-adventure" title="Dés d'aventure"><span class="adventure"></span></button>
     <button id="ping" title="Montrer un endroit de la carte à tout le monde">Ping</button>
     <button id="find-me" title="Centrer sur mon perso">Moi</button>
     <button id="fit" title="Voir toute la carte">Carte</button>
   </div>
 
-  <div id="frozen" hidden>Le MJ a bloqué les déplacements</div>
   <div id="turn-bar" hidden></div>
   <div id="your-turn" hidden><div><h1>À toi de jouer !</h1><p></p></div></div>
 
   <div id="sheet" hidden>
+    <div id="state-seg" class="state-seg" hidden></div>
     <div id="posture"></div>
     <div id="mods"></div>
     <div id="stats"></div>
@@ -297,6 +292,18 @@
       <div class="dice-grid" id="dice-grid"></div>
       <p class="hint">Le résultat s'affiche sur la TV.</p>
       <button id="dice-cancel">Annuler</button>
+    </div>
+  </section>
+
+  <section id="adventure-card" hidden>
+    <div class="card">
+      <h2>🎲 Dés d'aventure</h2>
+      <div class="adventure" id="adventure-big"></div>
+      <p id="adventure-count"></p>
+      <p>Blancs : ceux des PJ. Noirs : ceux du MJ. Un dé utilisé change de camp.</p>
+      <div class="adv-rules" id="adventure-rules"></div>
+      <button id="adventure-use" class="primary">Utiliser un dé</button>
+      <button id="adventure-close">Fermer</button>
     </div>
   </section>
 

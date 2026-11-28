@@ -3,7 +3,7 @@
 // (brouillard, murs, notes, ping) sont dans la barre collée à la carte.
 
 import { Board, strokePath } from './board.js';
-import { $, connect, el, giftText, svg, throttle, uid, portraitUrl, imageUrl, sheetUrl, fileLabel, playerColor, storage, POSTURES, postureSeg, rollDetailText, rollOdds, SCORES, turnRange } from './common.js';
+import { $, ADVENTURE_DICE, adventureText, renderAdventureRules, connect, el, giftText, renderAdventure, svg, throttle, uid, portraitUrl, imageUrl, sheetUrl, fileLabel, playerColor, storage, POSTURES, postureSeg, rollDetailText, rollOdds, SCORES, stateLook, stateModsText, stateOf, turnRange } from './common.js';
 import { renderInventory, renderProfile, renderStats, STATS } from './sheet.js';
 import { DICE, OUTCOMES } from './dice.js';
 import { LIGHTS, PRESETS, TINTS, WEATHERS } from './ambiance.js';
@@ -104,8 +104,14 @@ function onMessage(msg) {
   } else if (msg.type === 'fx' && msg.map === viewMap) {
     playEffect(msg.kind, 1.6, () => (msg.x == null ? null : board.screenPoint(msg.x, msg.y)));
     shake(msg.kind, $('#viewport'));
+  } else if (msg.type === 'state_change' && msg.state) {
+    flash(`${msg.name} passe en ${stateLook(msg.state).icon} ${msg.state}${Object.keys(msg.mods ?? {}).length ? ` (${stateModsText(msg.mods)})` : ''}`, 5000);
   } else if (msg.type === 'gift') {
     flash(`${msg.name} utilise ${giftText(msg)}`, 5000);
+  } else if (msg.type === 'adventure') {
+    flash(`🎲 ${msg.name} utilise un dé d'aventure (${msg.side === 'pj' ? 'il passe chez toi' : 'il revient aux PJ'}) · ${adventureText(msg.white)}`, 5000);
+  } else if (msg.type === 'adventure_refused') {
+    flash(msg.reason, 4000);
   } else if (msg.type === 'move') {
     const token = state?.maps[msg.map]?.tokens[msg.id];
     if (!token) return;
@@ -248,6 +254,7 @@ function render() {
   renderToolOptions(map);
   renderAmbiance(map);
   renderTv();
+  renderAdventurePanel();
   renderCharacters(map);
   renderTurn();
   renderMessages();
@@ -400,7 +407,6 @@ function renderBanner() {
   button.textContent = live ? 'Masquer aux joueurs' : 'Montrer aux joueurs';
   button.onclick = () => send('set_active_map', { map: live ? null : viewMap });
   if (state.tv.curtain) chip(banner, 'curtain', 'Rideau baissé', 'Lever', () => sendTv({ curtain: false }));
-  if (state.frozen) chip(banner, 'frozen', 'Déplacements bloqués', 'Débloquer', () => send('freeze', { value: false }));
   if (state.tv.show) chip(banner, 'show', `TV : ${state.tv.show.caption || fileLabel(state.tv.show.file)}`, '✕', () => sendTv({ show: null }));
 }
 
@@ -622,9 +628,6 @@ function renderTv() {
   const curtain = $('#curtain-toggle');
   curtain.classList.toggle('on', tv.curtain);
   curtain.textContent = tv.curtain ? 'Lever le rideau' : 'Baisser le rideau';
-  const freeze = $('#freeze-toggle');
-  freeze.classList.toggle('on', state.frozen);
-  freeze.textContent = state.frozen ? 'Débloquer les déplacements' : 'Bloquer les déplacements';
   $('#on-tv').hidden = !tv.show;
   if (tv.show) $('#on-tv span').textContent = `À l'écran : ${tv.show.caption || fileLabel(tv.show.file)}`;
 }
@@ -671,7 +674,7 @@ function renderCharacters(map) {
     thumb(li, c.portrait, c.name).style.boxShadow = `0 0 0 2px ${playerColor(state.characters, c.id)}`;
     const name = el('span', 'name', li);
     name.textContent = c.name;
-    el('small', '', name).textContent = [POSTURES[c.posture]?.icon, c.advantage ? '✚' : '', c.disadvantage ? '▬' : '', statsText(c) || 'Clique pour sa fiche'].filter(Boolean).join(' ');
+    el('small', '', name).textContent = [POSTURES[c.posture]?.icon, c.state ? `${stateLook(c.state).icon} ${c.state}` : '', c.advantage ? '✚' : '', c.disadvantage ? '▬' : '', statsText(c) || 'Clique pour sa fiche'].filter(Boolean).join(' ');
     // Tour de jeu : donner la main à ce perso (le seul joueur qui pourra bouger), ou la reprendre.
     const playing = state.turn?.character_id === c.id;
     li.classList.toggle('playing', playing);
@@ -1104,8 +1107,11 @@ function rollTargets() {
     const p = character.profile;
     if (p?.[rollStat] == null) return { character, target: null };
     const found = skill ? p.competences.find(s => plainName(s.nom) === skill) : null;
-    const detail = { stat: rollStat, value: p[rollStat], skill: found?.nom ?? null, bonus: found?.bonus ?? 0, modifier };
-    return { character, detail, target: Math.max(0, Math.min(100, detail.value + detail.bonus + modifier)) };
+    // Son état (Tempête, Lame...) : bonus ou malus sur cette stat, comme op_roll_request dans server.py.
+    const stateBonus = stateOf(character)?.mods[rollStat] ?? 0;
+    const detail = { stat: rollStat, value: p[rollStat], skill: found?.nom ?? null, bonus: found?.bonus ?? 0, modifier,
+      state: stateBonus ? character.state : null, state_bonus: stateBonus };
+    return { character, detail, target: Math.max(0, Math.min(100, detail.value + detail.bonus + modifier + stateBonus)) };
   });
 }
 
@@ -1732,7 +1738,6 @@ for (const button of document.querySelectorAll('#tv-follow button')) {
   button.onclick = () => sendTv({ follow: button.dataset.follow === '1' });
 }
 $('#curtain-toggle').onclick = () => sendTv({ curtain: !state.tv.curtain });
-$('#freeze-toggle').onclick = () => send('freeze', { value: !state.frozen });
 // Onglet Dés
 $('#roll-all').onclick = () => {
   const ids = Object.keys(state.characters);
@@ -1768,6 +1773,23 @@ for (const b of document.querySelectorAll('#free-dice button')) {
   b.onclick = () => send('free_dice', { value: b.dataset.free === '1' });
 }
 $('#tv-clear').onclick = () => sendTv({ show: null });
+
+// Dés d'aventure : blancs chez les PJ, noirs chez toi. Les joueurs utilisent les leurs depuis
+// leur téléphone ; les boutons servent pour toi, ou pour un PJ qui l'annonce à voix haute.
+function renderAdventurePanel() {
+  const white = state.adventure;
+  renderAdventure($('#adventure'), white);
+  renderAdventureRules($('#adventure-rules'));
+  $('#adventure-count').textContent = adventureText(white);
+  $('#adventure-pj').disabled = white <= 0;
+  $('#adventure-gm').disabled = white >= ADVENTURE_DICE;
+  $('#adventure-reset').disabled = white >= ADVENTURE_DICE;
+}
+$('#adventure-pj').onclick = () => send('adventure', { side: 'pj' });
+$('#adventure-gm').onclick = () => send('adventure', { side: 'gm' });
+$('#adventure-reset').onclick = () => {
+  if (confirm(`Rendre les ${ADVENTURE_DICE} dés d'aventure aux PJ ?`)) send('adventure_reset');
+};
 
 $('#char-form').onsubmit = e => {
   e.preventDefault();
